@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/media_item.dart';
 import 'app_logger.dart';
+import 'conversion_progress.dart';
 import 'app_settings.dart';
 import 'output_name.dart';
 
@@ -113,6 +114,64 @@ class FfmpegService {
 
   Future<MediaInfo> probe(String path) async {
     if (_ffprobePath == null) await initialize();
+    // Read the first frame after FFmpeg's automatic orientation handling.
+    // Container dimensions can describe the encoded, unrotated pixels.
+    final decoded = await Process.run(await ffmpegPath, [
+      '-hide_banner',
+      '-nostdin',
+      '-loglevel',
+      'info',
+      '-i',
+      path,
+      '-an',
+      '-sn',
+      '-dn',
+      '-vf',
+      'showinfo=checksum=0',
+      '-frames:v',
+      '1',
+      '-f',
+      'null',
+      '-',
+    ]);
+    final diagnostics = decoded.stderr as String;
+    final frame = RegExp(
+      r'\[Parsed_showinfo_[^\]]+\][^\r\n]*\bn:\s*0\s+[^\r\n]*?\bsar:(\d+/\d+)\s+s:(\d+)x(\d+)\b',
+    ).firstMatch(diagnostics);
+    if (decoded.exitCode != 0 || frame == null) {
+      throw const ConversionException(
+        '画像・動画の寸法を確認できませんでした。ファイル形式や破損を確認してください。',
+      );
+    }
+    final width = int.parse(frame[2]!);
+    final height = int.parse(frame[3]!);
+    if (kindFromPath(path) == MediaKind.image) {
+      // The input report already identifies common image demuxers and codecs.
+      final input = RegExp(
+        r'^Input #0, (\w+), from ',
+        multiLine: true,
+      ).firstMatch(diagnostics);
+      final imageFormat = switch (input?[1]) {
+        'png_pipe' => 'piped png sequence',
+        'jpeg_pipe' => 'piped jpeg sequence',
+        'webp_pipe' => 'piped webp sequence',
+        'image2' => 'image2 sequence',
+        _ => null,
+      };
+      final codec = RegExp(
+        r'^\s*Stream #0:\d+[^:\r\n]*: Video: (\w+)',
+        multiLine: true,
+      ).firstMatch(diagnostics)?[1];
+      if (imageFormat != null && codec != null) {
+        return MediaInfo(
+          width: width,
+          height: height,
+          sampleAspectRatio: frame[1],
+          codec: codec,
+          format: imageFormat,
+        );
+      }
+    }
     final result = await Process.run(_ffprobePath!, [
       '-v',
       'error',
@@ -134,37 +193,9 @@ class FfmpegService {
         .where((stream) => stream['codec_type'] == 'video')
         .firstOrNull;
     final format = data['format'] as Map<String, dynamic>?;
-    // Read the first frame after FFmpeg's automatic orientation handling.
-    // Container dimensions can describe the encoded, unrotated pixels.
-    final decoded = await Process.run(await ffmpegPath, [
-      '-hide_banner',
-      '-nostdin',
-      '-loglevel',
-      'info',
-      '-i',
-      path,
-      '-an',
-      '-sn',
-      '-dn',
-      '-vf',
-      'showinfo=checksum=0',
-      '-frames:v',
-      '1',
-      '-f',
-      'null',
-      '-',
-    ]);
-    final frame = RegExp(
-      r'\[Parsed_showinfo_[^\]]+\][^\r\n]*\bn:\s*0\s+[^\r\n]*?\bsar:(\d+/\d+)\s+s:(\d+)x(\d+)\b',
-    ).firstMatch(decoded.stderr as String);
-    if (decoded.exitCode != 0 || frame == null) {
-      throw const ConversionException(
-        '画像・動画の寸法を確認できませんでした。ファイル形式や破損を確認してください。',
-      );
-    }
     return MediaInfo(
-      width: int.parse(frame[2]!),
-      height: int.parse(frame[3]!),
+      width: width,
+      height: height,
       sampleAspectRatio: frame[1],
       durationSeconds: _asDouble(video?['duration'] ?? format?['duration']),
       frameRate: _parseRate(video?['avg_frame_rate']),
@@ -192,13 +223,16 @@ class FfmpegService {
     _cancelRequested = true;
     final process = _process;
     if (process == null) return;
-    process.stdin.write('q');
-    await process.stdin.flush();
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    if (_process != null) {
+    try {
+      process.stdin.write('q');
+      await process.stdin.flush();
+      await process.exitCode.timeout(const Duration(milliseconds: 600));
+    } on TimeoutException {
       process.kill(
         Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigint,
       );
+    } on IOException {
+      process.kill();
     }
   }
 
@@ -207,19 +241,16 @@ class FfmpegService {
     required ConversionSettings settings,
     required PixelSize outputSize,
     required ProgressCallback onProgress,
+    void Function(String)? onStage,
   }) async {
-    if (_ffmpegPath == null) await initialize();
     _cancelRequested = false;
+    if (_ffmpegPath == null) await initialize();
+    if (_cancelRequested) throw const ConversionException('キャンセルしました。');
     final outputPath = await _createOutputPath(item, settings);
     final duration = item.info?.durationSeconds ?? 0;
     final stopwatch = Stopwatch()..start();
     final filter = _scaleFilter(settings.normalQuality, outputSize);
-    final encoder = item.kind == MediaKind.video
-        ? await _selectEncoder(settings)
-        : null;
-    final cpuEncoder = item.kind == MediaKind.video
-        ? await _selectCpuEncoder(settings.videoCodec)
-        : null;
+    final progress = ConversionProgress();
     Future<int> runEncoder(String? selectedEncoder) async {
       if (_cancelRequested) throw const ConversionException('キャンセルしました。');
       final args = _arguments(
@@ -229,7 +260,7 @@ class FfmpegService {
         filter,
         selectedEncoder,
       );
-      final code = await _run(args, duration, stopwatch, onProgress);
+      final code = await _run(args, duration, stopwatch, progress, onProgress);
       if (_cancelRequested ||
           !Platform.isWindows ||
           selectedEncoder != 'libx265' ||
@@ -239,6 +270,8 @@ class FfmpegService {
       await AppLogger.write('libx265が異常終了。並列化とSIMDを抑えて再試行します。');
       await _removePartial(outputPath);
       if (_cancelRequested) throw const ConversionException('キャンセルしました。');
+      progress.retry(stopwatch.elapsed);
+      onStage?.call('互換設定で再試行中（CPU / libx265）');
       return _run(
         [
           ...args.take(args.length - 1),
@@ -248,13 +281,23 @@ class FfmpegService {
         ],
         duration,
         stopwatch,
+        progress,
         onProgress,
       );
     }
 
     try {
+      onStage?.call(item.kind == MediaKind.video ? 'エンコーダーを準備中' : '画像を変換中');
+      final encoder = item.kind == MediaKind.video
+          ? await _selectEncoder(settings)
+          : null;
+      final cpuEncoder = item.kind == MediaKind.video
+          ? await _selectCpuEncoder(settings.videoCodec)
+          : null;
       if (encoder != null) {
         await AppLogger.write('使用エンコーダー: $encoder');
+        final device = encoder == cpuEncoder ? 'CPU' : 'GPU';
+        onStage?.call('動画を変換中（$device / $encoder）');
       }
       final exitCode = await runEncoder(encoder);
       if (_cancelRequested) {
@@ -264,6 +307,8 @@ class FfmpegService {
       if (exitCode != 0 && encoder != null && encoder != cpuEncoder) {
         await AppLogger.write('GPUエンコード失敗。CPUへ切替: $encoder');
         await _removePartial(outputPath);
+        progress.retry(stopwatch.elapsed);
+        onStage?.call('GPUからCPUへ切り替えて再試行中（$cpuEncoder）');
         final retryCode = await runEncoder(cpuEncoder);
         if (_cancelRequested) throw const ConversionException('キャンセルしました。');
         if (retryCode != 0) {
@@ -287,9 +332,11 @@ class FfmpegService {
     List<String> args,
     double duration,
     Stopwatch stopwatch,
+    ConversionProgress progress,
     ProgressCallback onProgress,
   ) async {
     await AppLogger.write('実行: ${args.join(' ')}');
+    if (_cancelRequested) throw const ConversionException('キャンセルしました。');
     final process = await Process.start(_ffmpegPath!, args);
     _process = process;
     final errors = StringBuffer();
@@ -302,28 +349,14 @@ class FfmpegService {
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .listen((line) {
-          if (!line.startsWith('out_time_')) return;
-          double? seconds;
-          if (line.startsWith('out_time_us=')) {
-            seconds = double.tryParse(line.substring('out_time_us='.length));
-            if (seconds != null) seconds /= 1000000;
-          } else if (line.startsWith('out_time_ms=')) {
-            seconds = double.tryParse(line.substring('out_time_ms='.length));
-            if (seconds != null) seconds /= 1000000;
-          }
-          if (seconds == null || duration <= 0) return;
-          final progress = min(seconds / duration, 0.99);
-          final remaining = progress > 0.01
-              ? Duration(
-                  milliseconds:
-                      (stopwatch.elapsedMilliseconds *
-                              (1 - progress) /
-                              progress)
-                          .round(),
-                )
-              : null;
-          onProgress(progress, stopwatch.elapsed, remaining);
+          if (_cancelRequested || !line.startsWith('out_time_us=')) return;
+          final micros = double.tryParse(line.substring('out_time_us='.length));
+          if (micros == null || duration <= 0) return;
+          progress.update(min(micros / 1000000 / duration, .99));
+          final elapsed = stopwatch.elapsed;
+          onProgress(progress.value, elapsed, progress.remaining(elapsed));
         });
+    if (_cancelRequested) await cancel();
     final code = await process.exitCode;
     await stdoutSubscription.cancel();
     await stderrSubscription.cancel();

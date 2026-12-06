@@ -226,6 +226,8 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final item in _items) {
         item.state = JobState.waiting;
         item.progress = 0;
+        item.elapsed = Duration.zero;
+        item.remaining = null;
         item.errorMessage = null;
         item.outputPath = null;
         final source = item.info?.pixels;
@@ -239,6 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         item.state = JobState.processing;
         _selected = item;
+        _stage = '変換を準備中';
       });
       try {
         if (item.info == null) {
@@ -259,6 +262,12 @@ class _HomeScreenState extends State<HomeScreen> {
           });
         }
 
+        void stageUpdate(String value) {
+          if (mounted && !_cancelRequested && _stage != value) {
+            setState(() => _stage = value);
+          }
+        }
+
         if (job.scaleMode == ScaleMode.resize) {
           final source = item.info?.pixels;
           item.plannedOutput ??= source == null
@@ -276,17 +285,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 settings: job,
                 ffmpeg: _ffmpeg,
                 onProgress: progressUpdate,
-                onStage: (value) {
-                  if (mounted && _stage != value) {
-                    setState(() => _stage = value);
-                  }
-                },
+                onStage: stageUpdate,
               )
             : await _ffmpeg.convert(
                 item: item,
                 settings: job,
                 outputSize: item.plannedOutput!,
                 onProgress: progressUpdate,
+                onStage: stageUpdate,
               );
         if (!mounted) return;
         setState(() {
@@ -724,8 +730,13 @@ class _HomeScreenState extends State<HomeScreen> {
       leading: item.kind == MediaKind.image
           ? ClipRRect(
               borderRadius: BorderRadius.circular(6),
-              child: Image.file(
-                File(item.path),
+              child: Image(
+                image: ResizeImage(
+                  FileImage(File(item.path)),
+                  width: (104 * MediaQuery.devicePixelRatioOf(context)).ceil(),
+                  height: (88 * MediaQuery.devicePixelRatioOf(context)).ceil(),
+                  policy: ResizeImagePolicy.fit,
+                ),
                 width: 52,
                 height: 44,
                 fit: BoxFit.cover,

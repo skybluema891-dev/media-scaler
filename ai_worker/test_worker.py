@@ -118,6 +118,21 @@ class WorkerTests(unittest.TestCase):
         self.assertAlmostEqual(float(video["duration"]),1.0,places=1)
         self.assertTrue(any(s["codec_type"]=="audio" for s in info["streams"]))
 
+    def test_video_without_audio_keeps_all_frames_and_decodes(self):
+        src, dst = self.dir / "silent.mp4", self.dir / "silent-result.mp4"
+        subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=32x24:rate=4:duration=1", "-c:v", "libx264",
+                        "-an", str(src)], check=True, capture_output=True)
+        result = self.convert(src, dst, kind="video", extra=("--codec", "h265"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = json.loads(subprocess.check_output([
+            FP, "-v", "error", "-show_streams", "-of", "json", str(dst)]))
+        self.assertEqual(len(info["streams"]), 1)
+        self.assertEqual(info["streams"][0]["codec_name"], "hevc")
+        self.assertEqual(info["streams"][0]["nb_frames"], "4")
+        subprocess.run([FF, "-v", "error", "-xerror", "-i", str(dst), "-f", "null", "-"],
+                       check=True, capture_output=True)
+
 
 if __name__ == "__main__":
     unittest.main()

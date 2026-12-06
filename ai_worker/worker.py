@@ -138,7 +138,7 @@ class Engine:
         enhanced = None
         if self.gpu and self.binary.exists():
             src, dst = self.temp / "input.png", self.temp / "output.png"
-            rgb.save(src)
+            rgb.save(src, compress_level=1)
             dst.unlink(missing_ok=True)
             cmd = [str(self.binary), "-i", native_tool_path(src), "-o", native_tool_path(dst),
                    "-m", native_tool_path(self.args.models), "-n", self.model,
@@ -157,6 +157,7 @@ class Engine:
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 print(str(error), file=sys.stderr)
                 self.gpu = False
+                self.device_reported = True
                 emit(device="CPU", stage="GPUを利用できないためCPUへ切り替え")
         if enhanced is None:
             if not self.device_reported:
@@ -173,10 +174,9 @@ class Engine:
 
     def enhance_batch(self, images):
         """Enhance a video batch with one GPU startup instead of one per frame."""
-        if not images:
-            return []
         if not self.gpu or not self.binary.exists():
-            return [self.enhance(image) for image in images]
+            yield from (self.enhance(image) for image in images)
+            return
         batch = self.temp / "gpu_batch"
         inputs, outputs = batch / "input", batch / "output"
         inputs.mkdir(parents=True, exist_ok=True)
@@ -184,30 +184,30 @@ class Engine:
         for old in (*inputs.glob("*.png"), *outputs.glob("*.png")):
             old.unlink()
         for index, image in enumerate(images):
-            image.convert("RGB").save(inputs / f"{index:05d}.png", compress_level=1)
+            image.save(inputs / f"{index:05d}.png", compress_level=1)
         cmd = [str(self.binary), "-i", native_tool_path(inputs), "-o", native_tool_path(outputs),
                "-m", native_tool_path(self.args.models), "-n", self.model,
                "-s", str(self.native_scale), "-t", "128", "-j", "2:2:2", "-f", "png"]
         # TTA (-x) multiplies video processing time dramatically. High quality
         # video still uses the selected x4 model; TTA is reserved for images.
+        if not self.device_reported:
+            emit(device="GPU（Vulkan / Metal）", stage="AI動画をGPUでまとめて処理中")
+            self.device_reported = True
         try:
             result = subprocess.run(cmd, capture_output=True, timeout=1800, creationflags=FLAGS)
             expected = [outputs / f"{index:05d}.png" for index in range(len(images))]
             if result.returncode or not all(path.exists() for path in expected):
                 raise RuntimeError(result.stderr.decode("utf-8", errors="replace")[-2000:])
-            enhanced = []
-            for path in expected:
-                with Image.open(path) as image:
-                    enhanced.append(image.convert("RGB"))
-            if not self.device_reported:
-                emit(device="GPU（Vulkan / Metal）", stage="AI動画をGPUでまとめて処理中")
-                self.device_reported = True
-            return enhanced
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             print(str(error), file=sys.stderr, flush=True)
             self.gpu = False
             emit(device="CPU", stage="GPU処理に失敗したためCPUへ切り替え")
-            return [self.enhance(image) for image in images]
+            yield from (self.enhance(image) for image in images)
+            return
+        for path in expected:
+            with Image.open(path) as image:
+                yield image.convert("RGB")
+            path.unlink()
 
 
 def image_job(args, engine):
@@ -245,7 +245,6 @@ def video_job(args, engine, temp):
     iw, ih = (h, w) if abs(rotation) % 180 == 90 else (w, h)
     ow, oh = dimensions(iw, ih, args, video=True)
     crf = {"compact": 28, "standard": 23, "high": 19, "maximum": 16}[args.video_quality]
-    raw_output = str(Path(temp) / "silent.mp4")
     decoder = encoder = None
     # File-backed stderr avoids deadlock on lengthy diagnostics.
     with open(Path(temp) / "decode.log", "w+b") as dec_log, open(Path(temp) / "encode.log", "w+b") as enc_log:
@@ -256,52 +255,48 @@ def video_job(args, engine, temp):
                 stdout=subprocess.PIPE, stderr=dec_log, creationflags=FLAGS)
             encoder = subprocess.Popen([args.ffmpeg, "-v", "error", "-n", "-f", "rawvideo",
                 "-pix_fmt", "rgb24", "-s", f"{ow}x{oh}", "-r", str(output_fps), "-i", "pipe:0",
+                "-i", args.input, "-map", "0:v:0", "-map", "1:a:0?",
                 "-c:v", "libx264" if args.codec == "h264" else "libx265",
-                "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p", raw_output],
+                "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-map_metadata", "1",
+                "-metadata:s:v:0", "rotate=0", "-movflags", "+faststart", args.output],
                 stdin=subprocess.PIPE, stderr=enc_log, creationflags=FLAGS)
             frame_bytes, count = w*h*3, 0
-            # Limit decoded/output memory while amortizing model startup.
-            batch_size = max(2, min(12, 16_000_000 // max(1, w*h)))
+            # Small GPU frames amortize startup. CPU writes one frame at a time.
+            gpu_batch_size = max(1, min(24, 16_000_000 // (w*h)))
             frames = []
+            last_report = 0.0
             def write_batch():
-                nonlocal count
+                nonlocal count, last_report
                 if not frames:
                     return
-                results = engine.enhance_batch(frames)
-                for result in results:
+                for result in engine.enhance_batch(frames):
                     encoder.stdin.write(result.resize((ow, oh), Image.Resampling.LANCZOS).tobytes())
                     count += 1
-                    progress = min(.94, .94 * count / max(1, duration * float(output_fps)))
-                    emit(progress=progress,
-                         stage=f"AI動画処理中：{count}フレーム（{float(output_fps):g} fps）")
+                    now = time.monotonic()
+                    if now - last_report >= .25:
+                        progress = min(.94, .94 * count / max(1, duration * float(output_fps)))
+                        emit(progress=progress, frames=count)
+                        last_report = now
                 frames.clear()
             while True:
-                buf = bytearray()
-                while len(buf) < frame_bytes:
-                    part = decoder.stdout.read(frame_bytes-len(buf))
-                    if not part:
-                        break
-                    buf.extend(part)
+                buf = decoder.stdout.read(frame_bytes)
                 if not buf:
                     break
                 if len(buf) != frame_bytes:
                     raise ValueError("動画フレームが途中で切れています。")
-                image = Image.frombytes("RGB", (w,h), bytes(buf))
+                image = Image.frombytes("RGB", (w,h), buf)
                 if rotation:
                     image = image.rotate(rotation, expand=True)
                 frames.append(image)
-                if len(frames) >= batch_size:
+                if len(frames) >= (gpu_batch_size if engine.gpu else 1):
                     write_batch()
             write_batch()
+            emit(progress=.96, stage="動画と音声を仕上げ中")
             encoder.stdin.close()
             encoder.stdin = None
             if decoder.wait() != 0 or encoder.wait() != 0 or count == 0:
                 raise ValueError("動画の読み込みまたは書き出しに失敗しました。")
-            emit(progress=.96, stage="音声を結合中")
-            run([args.ffmpeg, "-v", "error", "-n", "-i", raw_output, "-i", args.input,
-                 "-map", "0:v:0", "-map", "1:a:0?", "-c:v", "copy", "-c:a", "aac",
-                 "-b:a", "192k", "-map_metadata", "1", "-metadata:s:v:0", "rotate=0",
-                 "-movflags", "+faststart", args.output], capture_output=True)
         finally:
             for process in (decoder, encoder):
                 if process and process.poll() is None:
