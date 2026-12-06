@@ -50,6 +50,26 @@ class WorkerTests(unittest.TestCase):
         Image.fromarray(a).save(src)
         return src
 
+    @unittest.skipUnless(os.name == "nt", "Windows embedded runtime")
+    def test_deep_output_and_preview_keep_alpha(self):
+        # Give the worker an ordinary Windows path, including through the CLI.
+        # Only fixture creation and teardown use the extended form here.
+        extended_root = Path("\\\\?\\" + str(self.dir.resolve()))
+        with tempfile.TemporaryDirectory(dir=extended_root) as scratch:
+            target = Path(scratch)
+            while len(str(target)) < 275:
+                target /= "日本語 空白を含むフォルダ"
+            target.mkdir(parents=True)
+            output, original = target / "after.png", target / "before.png"
+            result = self.convert(self.image(), str(output)[4:], extra=(
+                "--gpu", "--preview", "--preview-original", str(original)[4:]))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('"device": "CPU"', result.stdout.decode())
+            with Image.open(output) as image:
+                self.assertEqual((image.size, image.mode), ((64, 48), "RGBA"))
+            with Image.open(original) as image:
+                self.assertEqual(image.size, (32, 24))
+
     def test_cpu_real_inference_alpha_and_no_overwrite(self):
         src, dst = self.image(), self.dir/"result.png"
         result = self.convert(src, dst)
@@ -97,6 +117,21 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((video["width"],video["height"]),(64,48))
         self.assertAlmostEqual(float(video["duration"]),1.0,places=1)
         self.assertTrue(any(s["codec_type"]=="audio" for s in info["streams"]))
+
+    def test_video_without_audio_keeps_all_frames_and_decodes(self):
+        src, dst = self.dir / "silent.mp4", self.dir / "silent-result.mp4"
+        subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=size=32x24:rate=4:duration=1", "-c:v", "libx264",
+                        "-an", str(src)], check=True, capture_output=True)
+        result = self.convert(src, dst, kind="video", extra=("--codec", "h265"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        info = json.loads(subprocess.check_output([
+            FP, "-v", "error", "-show_streams", "-of", "json", str(dst)]))
+        self.assertEqual(len(info["streams"]), 1)
+        self.assertEqual(info["streams"][0]["codec_name"], "hevc")
+        self.assertEqual(info["streams"][0]["nb_frames"], "4")
+        subprocess.run([FF, "-v", "error", "-xerror", "-i", str(dst), "-f", "null", "-"],
+                       check=True, capture_output=True)
 
 
 if __name__ == "__main__":

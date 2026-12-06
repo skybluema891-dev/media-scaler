@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/media_item.dart';
 import 'app_settings.dart';
 import 'app_logger.dart';
+import 'conversion_progress.dart';
 import 'ffmpeg_service.dart';
 import 'output_name.dart';
 
@@ -66,7 +67,7 @@ class AiService {
 
   Future<String> convert({
     required MediaItem item,
-    required AppSettings settings,
+    required ConversionSettings settings,
     required FfmpegService ffmpeg,
     required ProgressCallback onProgress,
     void Function(String)? onStage,
@@ -79,16 +80,17 @@ class AiService {
     Directory? stage;
     final watch = Stopwatch()..start();
     Timer? ticker;
-    double progress = 0;
+    final progress = ConversionProgress();
+    String? pendingStage;
+    String? reportedStage;
     void report() {
-      final left = progress > .01
-          ? Duration(
-              milliseconds:
-                  (watch.elapsedMilliseconds * (1 - progress) / progress)
-                      .round(),
-            )
-          : null;
-      onProgress(progress, watch.elapsed, left);
+      if (_cancelled) return;
+      if (pendingStage != null && pendingStage != reportedStage) {
+        reportedStage = pendingStage;
+        onStage?.call(reportedStage!);
+      }
+      final elapsed = watch.elapsed;
+      onProgress(progress.value, elapsed, progress.remaining(elapsed));
     }
 
     try {
@@ -126,7 +128,7 @@ class AiService {
         '--model',
         settings.aiModel,
         '--scale',
-        '${settings.multiplier}',
+        '${settings.aiMultiplier}',
         '--size',
         settings.sizeType.name,
         '--width',
@@ -157,7 +159,11 @@ class AiService {
       final process = await Process.start(exe, args);
       _process = process;
       if (_cancelled) await cancel();
-      ticker = Timer.periodic(const Duration(seconds: 1), (_) => report());
+      // Coalesce tile/frame events into visible updates. Always report completion.
+      ticker = Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => report(),
+      );
       String? error;
       final errors = StringBuffer();
       final stderrDone = process.stderr
@@ -172,13 +178,15 @@ class AiService {
             try {
               final event = jsonDecode(line) as Map<String, dynamic>;
               if (event['progress'] is num) {
-                progress = (event['progress'] as num).toDouble().clamp(0, 1);
+                // The worker finishing still leaves the file to publish.
+                progress.update(
+                  (event['progress'] as num).toDouble().clamp(0, .99),
+                );
               }
               if (event['stage'] is String) {
-                onStage?.call(event['stage'] as String);
+                pendingStage = event['stage'] as String;
               }
               if (event['error'] is String) error = event['error'] as String;
-              report();
             } catch (_) {}
           });
       final code = await process.exitCode;
@@ -215,12 +223,14 @@ class AiService {
         }
       }
       try {
-        await File(output).copy(target);
+        if (_cancelled) throw const ConversionException('キャンセルしました。');
+        // The owned reservation and staging directory are on the same volume.
+        await File(output).rename(target);
       } catch (_) {
         await File(target).delete();
         rethrow;
       }
-      progress = 1;
+      progress.update(1);
       report();
       return target;
     } on FileSystemException {
@@ -232,7 +242,9 @@ class AiService {
       if (stage != null && await stage.exists()) {
         try {
           await stage.delete(recursive: true);
-        } catch (_) {}
+        } on FileSystemException catch (error) {
+          await AppLogger.write('AI作業フォルダの片付け失敗: $error');
+        }
       }
       _running = false;
       watch.stop();
