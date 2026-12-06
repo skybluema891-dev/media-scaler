@@ -708,6 +708,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final details =
         '${item.kind == MediaKind.image ? '画像' : '動画'} ・ ${formatBytes(item.sizeBytes)}';
     final size = _sizeSummary(item);
+    final percent = (item.progress * 100).round();
+    final elapsed = formatDuration(item.elapsed);
+    final remaining = item.remaining;
+    final progressText =
+        '$_stage ・ $percent% ・ 経過 $elapsed'
+        '${remaining == null ? '' : ' ・ 残り約 ${formatDuration(remaining)}'}';
     final status = switch (item.state) {
       JobState.waiting => ('待機中', Icons.schedule, colors.onSurfaceVariant),
       JobState.processing => ('処理中', Icons.sync, colors.primary),
@@ -753,7 +759,7 @@ class _HomeScreenState extends State<HomeScreen> {
         excludeSemantics: true,
         label: size == null ? details : '$details　$size',
         value: item.state == JobState.processing
-            ? '${(item.progress * 100).round()}% ・ 経過 ${formatDuration(item.elapsed)}${item.remaining == null ? '' : ' ・ 残り約 ${formatDuration(item.remaining!)}'}'
+            ? progressText
             : item.errorMessage ?? status.$1,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -764,10 +770,7 @@ class _HomeScreenState extends State<HomeScreen> {
             if (item.state == JobState.processing) ...[
               const SizedBox(height: 4),
               LinearProgressIndicator(value: item.progress),
-              Text(
-                '${(item.progress * 100).toStringAsFixed(0)}% ・ 経過 ${formatDuration(item.elapsed)}${item.remaining == null ? '' : ' ・ 残り約 ${formatDuration(item.remaining!)}'}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              Text(progressText, style: Theme.of(context).textTheme.bodySmall),
             ],
             if (item.errorMessage != null && item.state == JobState.error)
               Text(
