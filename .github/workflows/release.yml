@@ -13,8 +13,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: desktop-release-${{ github.repository }}-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
-  cancel-in-progress: false
+  group: desktop-release-${{ github.repository }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/codex/desktop-candidate-')) && github.ref || 'publish' }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/codex/desktop-candidate-') }}
 jobs:
   prepare:
     runs-on: ubuntu-latest

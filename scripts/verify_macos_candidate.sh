@@ -17,8 +17,17 @@ cleanup() {
   if [ -n "$GUI_PID" ]; then kill "$GUI_PID" 2>/dev/null || true; wait "$GUI_PID" || true; fi
   if [ "$mounted" -eq 1 ]; then hdiutil detach "$MOUNT" || return 1; fi
   rm -rf "$SCRATCH"
+  if [ -n "${SHORT_TMP:-}" ]; then
+    unlink "$SHORT_TMP/temp"
+    rmdir "$SHORT_TMP"
+  fi
 }
 trap cleanup EXIT
+if [ -n "${CODEX_VERIFY_DIR:-}" ]; then
+  SHORT_TMP="$(mktemp -d /private/tmp/media-verify.XXXXXX)"
+  ln -s "$CODEX_VERIFY_DIR" "$SHORT_TMP/temp"
+  export TMPDIR="$SHORT_TMP/temp/" TMP="$SHORT_TMP/temp/" TEMP="$SHORT_TMP/temp/"
+fi
 mkdir "$MOUNT" "$SCRATCH/zip" "$SCRATCH/Applications"
 ditto -x -k "dist/$BASE.zip" "$SCRATCH/zip"
 hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "dist/$BASE.dmg"
