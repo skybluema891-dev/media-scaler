@@ -4,6 +4,14 @@ cd "$(dirname "$0")/.."
 VERSION="${1:-$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)}"
 ARCH="$(uname -m)"
 APP="$PWD/build/macos/Build/Products/Release/media_scaler.app"
+# Xcode's package resolver uses a temporary Unix socket. Refer to the same
+# managed scratch directory by a short path when the native path is deep.
+if [ -n "${CODEX_VERIFY_DIR:-}" ]; then
+  SHORT_TMP="$(mktemp -d /private/tmp/media-xc.XXXXXX)"
+  trap 'unlink "$SHORT_TMP/temp"; rmdir "$SHORT_TMP"' EXIT
+  ln -s "$CODEX_VERIFY_DIR" "$SHORT_TMP/temp"
+  export TMPDIR="$SHORT_TMP/temp/" TMP="$SHORT_TMP/temp/" TEMP="$SHORT_TMP/temp/"
+fi
 # Local builds may use ad-hoc signing. Release builds set
 # REQUIRE_MACOS_NOTARIZATION=1 and must use Developer ID + Apple notarization.
 REQUIRE_NOTARIZATION="${REQUIRE_MACOS_NOTARIZATION:-0}"
@@ -24,7 +32,24 @@ if [ "$REQUIRE_NOTARIZATION" = "1" ]; then
     exit 1
   fi
 fi
-flutter pub get
+# Keep WebP output and video encoders available in every packaged build.
+if [ "$(command -v ffmpeg || true)" != /opt/local/bin/ffmpeg ]; then
+  FFMPEG_FORMULA=ffmpeg-full
+  FFMPEG_PREFIX="$(brew --prefix "$FFMPEG_FORMULA")"
+  export PATH="$FFMPEG_PREFIX/bin:$PATH"
+  if [ "$(command -v ffmpeg || true)" != "$FFMPEG_PREFIX/bin/ffmpeg" ]; then
+    echo "Install Homebrew ffmpeg-full before building Media Scaler." >&2
+    exit 1
+  fi
+fi
+encoders="$(ffmpeg -hide_banner -encoders)"
+for encoder in libwebp libx264 libx265 h264_videotoolbox hevc_videotoolbox; do
+  if ! grep -Eq "[[:space:]]$encoder[[:space:]]" <<< "$encoders"; then
+    echo "FFmpeg is missing the required encoder: $encoder" >&2
+    exit 1
+  fi
+done
+flutter pub get --enforce-lockfile
 # Flutter 3.47's LSP client can truncate JSON messages when the project path
 # contains multibyte characters. The Dart CLI performs the same source
 # analysis without that transport bug.
@@ -46,13 +71,36 @@ dylibbundler -cd -of -b -x "$TOOLS/ffmpeg/macos/ffmpeg" -x "$TOOLS/ffmpeg/macos/
   -d "$TOOLS/ffmpeg/macos/lib" -p "@executable_path/lib/"
 cp -R tools/licenses/. "$APP/Contents/Resources/licenses/"
 cp THIRD_PARTY_NOTICES.txt パラメーター設定ガイド.txt "$APP/Contents/Resources/"
-# Preserve Homebrew license notices for FFmpeg and its dependencies.
-for formula in ffmpeg $(brew deps ffmpeg); do
-  prefix="$(brew --prefix "$formula")"
-  mkdir -p "$APP/Contents/Resources/licenses/$formula"
-  find "$prefix" -maxdepth 1 -type f \( -iname '*license*' -o -iname '*copying*' \) \
-    -exec cp '{}' "$APP/Contents/Resources/licenses/$formula/" \;
-done
+# Preserve FFmpeg and dependency license notices from the selected package source.
+LICENSES="$APP/Contents/Resources/licenses"
+if [ "$(command -v ffmpeg)" = /opt/local/bin/ffmpeg ]; then
+  PORT=/opt/local/bin/port
+  "$PORT" -q installed > "$LICENSES/macports-installed.txt"
+  ffmpeg -buildconf > "$LICENSES/macports-ffmpeg-buildconf.txt" 2>&1
+  PORT_VERSION="$(awk '$1 == "ffmpeg" && $NF == "(active)" {sub(/^@/, "", $2); sub(/_.*/, "", $2); print $2}' "$LICENSES/macports-installed.txt")"
+  [[ "$PORT_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+  mkdir -p "$LICENSES/ffmpeg"
+  for notice in LICENSE.md COPYING.GPLv2 COPYING.LGPLv2.1; do
+    curl -fsSL --retry 3 --max-time 60 \
+      "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n$PORT_VERSION/$notice" \
+      -o "$LICENSES/ffmpeg/$notice"
+  done
+  while IFS= read -r port_name; do
+    while IFS= read -r path; do
+      [ -f "$path" ] || continue
+      mkdir -p "$LICENSES/$port_name"
+      cp "$path" "$LICENSES/$port_name/"
+    done < <("$PORT" -q contents "$port_name" |
+      awk '{sub(/^[[:space:]]+/, ""); n=split($0, parts, "/"); if ($0 ~ /^\/opt\/local\/share\// && tolower(parts[n]) ~ /(license|copying|copyright)/) print}')
+  done < <(awk '$NF == "(active)" {print $1}' "$LICENSES/macports-installed.txt")
+else
+  for formula in "$FFMPEG_FORMULA" $(brew deps "$FFMPEG_FORMULA"); do
+    prefix="$(brew --prefix "$formula")"
+    mkdir -p "$LICENSES/$formula"
+    find "$prefix" -maxdepth 1 -type f \( -iname '*license*' -o -iname '*copying*' \) \
+      -exec cp '{}' "$LICENSES/$formula/" \;
+  done
+fi
 sign_code() {
   if [ "$IDENTITY" = "-" ]; then
     codesign --force --sign - "$1"

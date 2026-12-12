@@ -2,7 +2,7 @@ FFmpeg導入ガイド
 =================
 
 このアプリの画像・動画変換には、FFmpegとFFprobeが必要です。
-Windows版にはBtbN FFmpeg BuildsのGPL静的ビルドを同梱済みです。
+Windows版はBtbN FFmpeg Builds、macOS版はホストと同じCPU向けのFFmpegを同梱します。
 通常は追加インストールやPATH設定は必要ありません。
 
 同梱元：BtbN/FFmpeg-Builds（GitHub Releases）
@@ -29,12 +29,13 @@ macOSでは実行権限を付けてください。
 実行ファイルの隣へ自動コピーします。
 
 【macOS版】
-macOS用バイナリはWindows用とは別です。macOSホスト上でLGPL版を用意し、
-tools/ffmpeg/macos/ へ配置してください。
+Apple SiliconのビルドではHomebrewのffmpeg-fullを使います。
+GitHub ActionsのIntelビルドはMacPortsから導入します。
+ビルドスクリプトがFFmpeg、FFprobeと依存ライブラリをアプリ内に配置します。
 
 同梱版にはlibx264／libx265が含まれるためGPLライセンスです。
-再配布時はFFMPEG-LICENSE.txtを削除せず、対応するソースコードの入手方法として
-BtbN/FFmpeg-BuildsおよびFFmpeg公式プロジェクトへの案内を保持してください。
+再配布時はWindowsのFFMPEG-LICENSE.txtまたはmacOSの同梱ライセンスを保持し、
+配布バイナリに対応するソースコードとビルド情報の提供条件を確認してください。
 アプリ本体とは標準入出力を介する別プロセスとして動作しますが、商用配布などでは
 配布形態がGPL条件を満たすか専門家へ確認してください。
 

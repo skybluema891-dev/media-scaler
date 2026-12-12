@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "test": {
-    "command": ["pwsh", "-NoProfile", "-File", "scripts/build_windows.ps1", "-CheckOnly"],
+    "command": ["{python}", "-B", "scripts/desktop_workflow.py", "test"],
     "outputs": [],
     "owned_tree": true
   },
   "build": {
-    "command": ["pwsh", "-NoProfile", "-File", "scripts/build_windows.ps1", "-Version:{version}", "-OutputRoot", "{development}/build/candidate"],
+    "command": ["{python}", "-B", "scripts/desktop_workflow.py", "build", "{version}"],
     "outputs": [],
     "owned_tree": false
   }

@@ -3,18 +3,28 @@ on:
   push:
     branches: ['**']
     tags: ['v[0-9]*']
+    paths-ignore:
+      - '**/*.md'
+      - 'scripts/check_handoff.py'
+      - '.github/workflows/handoff.yml'
+      - '.github/workflows/release.yml'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'scripts/check_handoff.py'
+      - '.github/workflows/handoff.yml'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       verify_candidate:
-        description: 'Verify macOS candidate only (never publish a release)'
+        description: 'Verify Windows and macOS candidates (never publish a release)'
         type: boolean
         default: false
 permissions:
   contents: read
 concurrency:
-  group: desktop-release-${{ github.repository }}-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
-  cancel-in-progress: false
+  group: desktop-release-${{ github.repository }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/codex/desktop-candidate-')) && github.ref || 'publish' }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/codex/desktop-candidate-') }}
 jobs:
   prepare:
     runs-on: ubuntu-latest
@@ -50,15 +60,21 @@ jobs:
       - run: flutter test
   windows:
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true'
+    if: needs.prepare.outputs.publish == 'true' || needs.prepare.outputs.candidate == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.3'
-          channel: stable
-          cache: true
+      - name: Set up pinned Flutter on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Join-Path $env:RUNNER_TEMP flutter-3.47.3
+          git clone --depth 1 --branch 3.47.3 https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE) { throw 'Flutter SDK checkout failed' }
+          $bin = Join-Path $sdk bin
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $bin flutter.bat) precache --windows
+          if ($LASTEXITCODE) { throw 'Flutter Windows precache failed' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -76,13 +92,31 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           UPDATE_REPOSITORY: ${{ github.repository }}
         run: |
+          $env:MEDIA_SCALER_TEST_FFMPEG_DIR = (Resolve-Path tools/ffmpeg/windows).Path
           ./scripts/build_windows.ps1 -Version $env:RELEASE_VERSION
       - name: Engine integration tests
         run: python -m unittest discover -s ai_worker -p "test_*.py"
+      - name: Verify candidate executable and record installer hash
+        if: needs.prepare.outputs.candidate == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $PWD "app/$env:RELEASE_VERSION/Media Scaler.exe"
+          $info = (Get-Item -LiteralPath $app).VersionInfo
+          $actual = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
+          $build = ((Select-String '^version:' pubspec.yaml).Line.Split('+')[-1]).Trim()
+          if ($actual -ne "$env:RELEASE_VERSION.$build") { throw "Unexpected product version: $actual" }
+          Get-FileHash -Algorithm SHA256 -LiteralPath "dist/MediaScaler-$env:RELEASE_VERSION-windows-setup.exe" |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" } |
+            Set-Content -Encoding ascii dist/SHA256SUMS-windows.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: dist/*.exe
+          name: ${{ needs.prepare.outputs.candidate == 'true' && 'candidate-windows-x64' || 'windows-installer' }}
+          path: |
+            dist/*.exe
+            dist/SHA256SUMS-windows.txt
           if-no-files-found: error
   macos:
     needs: prepare
@@ -102,16 +136,36 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Install FFmpeg and dylibbundler on Apple Silicon
+        if: runner.arch == 'ARM64'
+        run: brew install ffmpeg-full dylibbundler
+      - name: Install Intel FFmpeg with MacPorts
+        if: runner.arch == 'X64'
+        timeout-minutes: 40
+        run: |
+          pkg="$RUNNER_TEMP/MacPorts-2.12.7-15-Sequoia.pkg"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg \
+            --output "$pkg"
+          echo "87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  $pkg" | shasum -a 256 -c -
+          sudo installer -pkg "$pkg" -target /
+          # Use HTTPS on hosted runners.
+          echo 'https://distfiles.macports.org/ports.tar.gz [default]' | sudo tee /opt/local/etc/macports/sources.conf
+          # MacPorts 2.12.7 needs verbose mode to unpack the HTTPS index noninteractively.
+          sudo /opt/local/bin/port -N -v sync 2>&1 | awk '!/^x /'
+          # Prefer published archives. A newly updated leaf dependency may
+          # temporarily need to build from source before its archive arrives.
+          sudo /opt/local/bin/port -N install ffmpeg dylibbundler
+          echo /opt/local/bin >> "$GITHUB_PATH"
       - name: Prepare offline engines
         run: |
-          brew install ffmpeg dylibbundler
           python -m pip install -r ai_worker/requirements.txt
           python scripts/prepare_tools.py
           python scripts/build_worker.py
       - name: Install Developer ID certificate and notarization key
         id: signing
+        if: needs.prepare.outputs.publish == 'true'
         env:
-          VERIFY_CANDIDATE: ${{ needs.prepare.outputs.candidate }}
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
@@ -120,12 +174,6 @@ jobs:
         run: |
           for variable in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
             if [ -z "${!variable:-}" ]; then
-              if [ "$VERIFY_CANDIDATE" = true ]; then
-                echo "::warning::Signing configuration is incomplete. Building an ad-hoc verification artifact."
-                echo "notarize=0" >> "$GITHUB_OUTPUT"
-                echo "Signature: ad hoc. Apple notarization and Gatekeeper acceptance unverified." >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
               echo "::error::Required GitHub secret is missing: $variable"
               exit 1
             fi

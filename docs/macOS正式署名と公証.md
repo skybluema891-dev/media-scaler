@@ -51,9 +51,9 @@ Actionsの「Build desktop releases」で検証するブランチを選び、`ve
 gh workflow run release.yml --ref windows2-full-acceptance -f verify_candidate=true
 ```
 
-この入力ではApple SiliconとIntelのホストでローカル版番号を使い、Release作成・タグ付けを含む公開ジョブはスキップされる。通常のmainへのバージョン更新・タグ・公開用手動実行は従来の条件で動く。
+この入力と `codex/desktop-candidate-*` へのpushは、Windows x64、Apple Silicon、Intelの候補をActions成果物として作る。Release作成とタグ発行はスキップする。通常のmainへのバージョン更新・タグ・公開用手動実行は従来の条件で動く。
 
-署名用設定5項目が揃った候補ではDeveloper ID署名とApple公証を実行する。候補検証で設定が不足しているときは警告を記録し、`candidate-…-adhoc` の成果物にビルドとパッケージの結果を残す。正式配布の判定には `candidate-…-notarized` の結果が必要となる。公開用ジョブは必要な設定が不足すると停止する。
+候補のMac成果物は `candidate-…-adhoc`。公開用ジョブでだけ署名用Secretsを読み、Developer ID署名と公証を実行する。公開用ジョブは必要な設定が不足すると停止する。
 
 各ホストでDMGを読み取り専用でマウントし、Applications相当へコピーしたアプリとZIP展開物のバージョン・署名・アーキテクチャ・実行権限を調べる。コピーしたアプリのGUIウィンドウを検出し、同梱エンジンで画像と音声付き動画をテストする。SHA-256と、取得可能な場合はGUIのウィンドウ画像を成果物に含める。ホスト上の自動確認と、利用者のMacでの日本語表示・操作確認は受け入れ記録で区別する。
 
