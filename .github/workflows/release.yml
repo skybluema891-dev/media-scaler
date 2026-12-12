@@ -139,12 +139,13 @@ jobs:
             --output "$pkg"
           echo "87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  $pkg" | shasum -a 256 -c -
           sudo installer -pkg "$pkg" -target /
-          # Use HTTPS on hosted runners and reject a source build of the large FFmpeg tree.
+          # Use HTTPS on hosted runners.
           echo 'https://distfiles.macports.org/ports.tar.gz [default]' | sudo tee /opt/local/etc/macports/sources.conf
           # MacPorts 2.12.7 needs verbose mode to unpack the HTTPS index noninteractively.
           sudo /opt/local/bin/port -N -v sync
-          sudo /opt/local/bin/port -N -b install ffmpeg
-          sudo /opt/local/bin/port -N install dylibbundler
+          # Prefer published archives. A newly updated leaf dependency may
+          # temporarily need to build from source before its archive arrives.
+          sudo /opt/local/bin/port -N install ffmpeg dylibbundler
           echo /opt/local/bin >> "$GITHUB_PATH"
       - name: Prepare offline engines
         run: |
