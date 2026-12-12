@@ -27,13 +27,14 @@ scripts/promote_local_windows.ps1 -Version <版> を実行します。
 Media Scaler Setup.exe が配置されます。初期化は docs/Windows2引き継ぎ.md を参照してください。
 
 【macOS】
-Mac上でFlutter、Python 3.13、Homebrewを用意します。
-  brew install ffmpeg dylibbundler
+Apple Silicon Mac上でFlutter、Python 3.13、Xcode、Homebrewを用意します。
+  brew install ffmpeg-full dylibbundler
   python3 -m pip install -r ai_worker/requirements.txt
   python3 scripts/prepare_tools.py
   python3 scripts/build_worker.py
   bash scripts/build_macos.sh
-ARMとIntelはそれぞれの環境で作ります。このWindows PCでは未検証です。
+Apple SiliconとIntelはそれぞれの環境でビルドします。IntelのGitHub ActionsはMacPortsからFFmpegを導入します。
+MacBookの実機確認とGitHub上の検証結果は docs/両OS受け入れ-20261212.md を参照してください。
 標準はアドホック署名です。一般公開にはDeveloper ID署名と公証が必要です。
 正式配布時は REQUIRE_MACOS_NOTARIZATION=1 と MACOS_SIGN_IDENTITY、
 NOTARY_KEY_PATH、APPLE_API_KEY_ID、APPLE_API_ISSUER_ID を設定します。
