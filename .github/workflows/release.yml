@@ -129,9 +129,9 @@ jobs:
       - name: Install FFmpeg and dylibbundler on Apple Silicon
         if: runner.arch == 'ARM64'
         run: brew install ffmpeg-full dylibbundler
-      - name: Install Intel FFmpeg from MacPorts binaries
+      - name: Install Intel FFmpeg with MacPorts
         if: runner.arch == 'X64'
-        timeout-minutes: 15
+        timeout-minutes: 40
         run: |
           pkg="$RUNNER_TEMP/MacPorts-2.12.7-15-Sequoia.pkg"
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
@@ -142,7 +142,7 @@ jobs:
           # Use HTTPS on hosted runners.
           echo 'https://distfiles.macports.org/ports.tar.gz [default]' | sudo tee /opt/local/etc/macports/sources.conf
           # MacPorts 2.12.7 needs verbose mode to unpack the HTTPS index noninteractively.
-          sudo /opt/local/bin/port -N -v sync
+          sudo /opt/local/bin/port -N -v sync 2>&1 | awk '!/^x /'
           # Prefer published archives. A newly updated leaf dependency may
           # temporarily need to build from source before its archive arrives.
           sudo /opt/local/bin/port -N install ffmpeg dylibbundler
