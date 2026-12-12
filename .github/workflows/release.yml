@@ -3,7 +3,17 @@ on:
   push:
     branches: ['**']
     tags: ['v[0-9]*']
+    paths-ignore:
+      - '**/*.md'
+      - 'scripts/check_handoff.py'
+      - '.github/workflows/handoff.yml'
+      - '.github/workflows/release.yml'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'scripts/check_handoff.py'
+      - '.github/workflows/handoff.yml'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
     inputs:
       verify_candidate:

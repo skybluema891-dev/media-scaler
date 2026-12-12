@@ -1,0 +1,32 @@
+name: Check development handoff
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'AGENTS.md'
+      - 'docs/開発引き継ぎ.md'
+      - 'scripts/check_handoff.py'
+      - '.github/workflows/handoff.yml'
+  pull_request:
+    paths:
+      - 'AGENTS.md'
+      - 'docs/開発引き継ぎ.md'
+      - 'scripts/check_handoff.py'
+      - '.github/workflows/handoff.yml'
+permissions:
+  contents: read
+jobs:
+  handoff:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -B scripts/check_handoff.py

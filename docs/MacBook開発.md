@@ -1,6 +1,6 @@
 # MacBookでの開発と受け入れ
 
-GitHubで `windows2-full-acceptance` と Draft PR #1 を確認し、作業専用ブランチへ取り込む。既存の Git と設定を移動せず、専用親の「開発環境」内に Mac 用作業ツリーを置く。「完成アプリ」と「ユーザーデータ」は専用親の既存フォルダーを使う。
+作業開始時は [開発引き継ぎ](開発引き継ぎ.md) の作業ブランチと基点を、最新のGitHubと照合する。既存のGitと設定を保護し、専用親の開発環境内にMac用の作業ツリーを置く。完成アプリとユーザーデータは既存領域を使う。終了時は [AGENTS.md](../AGENTS.md) に沿って共通の記録を更新する。
 
 端末内の開発ルートに共通managerのschema 4対応表 `app-layout.json` を置く。開発は `.`、完成・データは対応する既存領域のローカルパスを指定し、`data_mode` は `portable`。対応表はGit対象外。共通managerで `context` を確認してから `test --defer` と `build --version <版> --defer` を実行する。app-workflow.jsonがネイティブOSを判定して該当スクリプトを呼ぶ。
 

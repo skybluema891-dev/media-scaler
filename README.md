@@ -25,9 +25,9 @@ AI高画質化（Real-ESRGAN）は2・3・4倍の倍率を個別に保持しま�
 
 Windows では旧版と同じインストール ID と `%APPDATA%\com.example\media_scaler` を使用し、設定とログを引き継ぎます。
 
-## Windowsの開発と引き継ぎ
+## 両OSの開発と引き継ぎ
 
-Windows 2 と MacBook は共通ソースを使い、各OSで受け入れを行います。各端末の手順は [Windows 2引き継ぎ手順](docs/Windows2引き継ぎ.md) と [MacBookでの開発と受け入れ](docs/MacBook開発.md) を参照してください。
+Windows 2 と MacBook は作業の開始・終了時に同じ [開発引き継ぎ](docs/開発引き継ぎ.md) を使います。Codexが開始時に読み、終了時に結果を更新・検査して作業ブランチへpushします。製品コードは共通で、受け入れは各OSで行います。各端末の手順は [Windows 2引き継ぎ手順](docs/Windows2引き継ぎ.md) と [MacBookでの開発と受け入れ](docs/MacBook開発.md) を参照してください。
 
 1. Flutter SDKを用意します。
 2. Windows版にはFFmpegとFFprobeが同梱済みです。macOS版は `FFmpeg導入ガイド.txt` を参照してください。
