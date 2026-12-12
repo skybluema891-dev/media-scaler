@@ -54,11 +54,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.3'
-          channel: stable
-          cache: true
+      - name: Set up pinned Flutter on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Join-Path $env:RUNNER_TEMP flutter-3.47.3
+          git clone --depth 1 --branch 3.47.3 https://github.com/flutter/flutter.git $sdk
+          if ($LASTEXITCODE) { throw 'Flutter SDK checkout failed' }
+          $bin = Join-Path $sdk bin
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $bin flutter.bat) precache --windows
+          if ($LASTEXITCODE) { throw 'Flutter Windows precache failed' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
