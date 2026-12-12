@@ -6,6 +6,8 @@ GitHubで `windows2-full-acceptance` と Draft PR #1 を確認し、作業専用
 
 Flutter 3.47.3、Xcode、HomebrewのFFmpegとdylibbundler、Python 3.13を使う。FlutterはPATHまたは `tools/sdk/flutter/bin` から解決する。端末内venvの `python -m pip install -r ai_worker/requirements.txt`、`python scripts/prepare_tools.py`、`python scripts/build_worker.py` でAI依存を復元。公開用の認証は [macOSの署名と公証](macOS正式署名と公証.md) を参照する。
 
+Intel向けのGitHub Actionsは、macOS 15用MacPortsのバイナリアーカイブからFFmpegを導入する。Intel向けのHomebrew公式バイナリがないため。Apple Siliconのローカル開発・CIは既存のHomebrewを使う。
+
 Flutter 3.47.3の `parseOtoolArchitectureSections` は括弧を含むディレクトリで、`otool -D` の見出しを解析できず止まる。該当する場合はこのプロジェクト専用のFlutter SDKを用意し、次のパッチをそのSDKのGitルートで適用する。共有SDKには適用しない。
 
 ```sh

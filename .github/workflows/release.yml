@@ -125,9 +125,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Install FFmpeg and dylibbundler on Apple Silicon
+        if: runner.arch == 'ARM64'
+        run: brew install ffmpeg dylibbundler
+      - name: Install Intel FFmpeg from MacPorts binaries
+        if: runner.arch == 'X64'
+        timeout-minutes: 15
+        run: |
+          pkg="$RUNNER_TEMP/MacPorts-2.12.7-15-Sequoia.pkg"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg \
+            --output "$pkg"
+          echo "87b2e87ed7adc4aca947b42eb7ff991614cc0edfccb486237f2bbc75f28aae63  $pkg" | shasum -a 256 -c -
+          sudo installer -pkg "$pkg" -target /
+          # Use HTTPS on hosted runners and reject a source build of the large FFmpeg tree.
+          echo 'https://distfiles.macports.org/ports.tar.gz [default]' | sudo tee /opt/local/etc/macports/sources.conf
+          sudo /opt/local/bin/port -N sync
+          sudo /opt/local/bin/port -N -b install ffmpeg
+          sudo /opt/local/bin/port -N install dylibbundler
+          echo /opt/local/bin >> "$GITHUB_PATH"
       - name: Prepare offline engines
         run: |
-          brew install ffmpeg dylibbundler
           python -m pip install -r ai_worker/requirements.txt
           python scripts/prepare_tools.py
           python scripts/build_worker.py

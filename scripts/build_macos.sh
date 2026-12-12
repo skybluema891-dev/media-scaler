@@ -54,13 +54,36 @@ dylibbundler -cd -of -b -x "$TOOLS/ffmpeg/macos/ffmpeg" -x "$TOOLS/ffmpeg/macos/
   -d "$TOOLS/ffmpeg/macos/lib" -p "@executable_path/lib/"
 cp -R tools/licenses/. "$APP/Contents/Resources/licenses/"
 cp THIRD_PARTY_NOTICES.txt パラメーター設定ガイド.txt "$APP/Contents/Resources/"
-# Preserve Homebrew license notices for FFmpeg and its dependencies.
-for formula in ffmpeg $(brew deps ffmpeg); do
-  prefix="$(brew --prefix "$formula")"
-  mkdir -p "$APP/Contents/Resources/licenses/$formula"
-  find "$prefix" -maxdepth 1 -type f \( -iname '*license*' -o -iname '*copying*' \) \
-    -exec cp '{}' "$APP/Contents/Resources/licenses/$formula/" \;
-done
+# Preserve FFmpeg and dependency license notices from the selected package source.
+LICENSES="$APP/Contents/Resources/licenses"
+if [ "$(command -v ffmpeg)" = /opt/local/bin/ffmpeg ]; then
+  PORT=/opt/local/bin/port
+  "$PORT" -q installed > "$LICENSES/macports-installed.txt"
+  ffmpeg -buildconf > "$LICENSES/macports-ffmpeg-buildconf.txt" 2>&1
+  PORT_VERSION="$(awk '$1 == "ffmpeg" && $NF == "(active)" {sub(/^@/, "", $2); sub(/_.*/, "", $2); print $2}' "$LICENSES/macports-installed.txt")"
+  [[ "$PORT_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+  mkdir -p "$LICENSES/ffmpeg"
+  for notice in LICENSE.md COPYING.GPLv2 COPYING.LGPLv2.1; do
+    curl -fsSL --retry 3 --max-time 60 \
+      "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n$PORT_VERSION/$notice" \
+      -o "$LICENSES/ffmpeg/$notice"
+  done
+  while IFS= read -r port_name; do
+    while IFS= read -r path; do
+      [ -f "$path" ] || continue
+      mkdir -p "$LICENSES/$port_name"
+      cp "$path" "$LICENSES/$port_name/"
+    done < <("$PORT" -q contents "$port_name" |
+      awk '{sub(/^[[:space:]]+/, ""); n=split($0, parts, "/"); if ($0 ~ /^\/opt\/local\/share\// && tolower(parts[n]) ~ /(license|copying|copyright)/) print}')
+  done < <(awk '$NF == "(active)" {print $1}' "$LICENSES/macports-installed.txt")
+else
+  for formula in ffmpeg $(brew deps ffmpeg); do
+    prefix="$(brew --prefix "$formula")"
+    mkdir -p "$LICENSES/$formula"
+    find "$prefix" -maxdepth 1 -type f \( -iname '*license*' -o -iname '*copying*' \) \
+      -exec cp '{}' "$LICENSES/$formula/" \;
+  done
+fi
 sign_code() {
   if [ "$IDENTITY" = "-" ]; then
     codesign --force --sign - "$1"
