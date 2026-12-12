@@ -141,7 +141,8 @@ jobs:
           sudo installer -pkg "$pkg" -target /
           # Use HTTPS on hosted runners and reject a source build of the large FFmpeg tree.
           echo 'https://distfiles.macports.org/ports.tar.gz [default]' | sudo tee /opt/local/etc/macports/sources.conf
-          sudo /opt/local/bin/port -N sync
+          # MacPorts 2.12.7 needs verbose mode to unpack the HTTPS index noninteractively.
+          sudo /opt/local/bin/port -N -v sync
           sudo /opt/local/bin/port -N -b install ffmpeg
           sudo /opt/local/bin/port -N install dylibbundler
           echo /opt/local/bin >> "$GITHUB_PATH"
