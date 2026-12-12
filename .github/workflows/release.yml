@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       verify_candidate:
-        description: 'Verify macOS candidate only (never publish a release)'
+        description: 'Verify Windows and macOS candidates (never publish a release)'
         type: boolean
         default: false
 permissions:
@@ -50,7 +50,7 @@ jobs:
       - run: flutter test
   windows:
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true'
+    if: needs.prepare.outputs.publish == 'true' || needs.prepare.outputs.candidate == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,10 +79,27 @@ jobs:
           ./scripts/build_windows.ps1 -Version $env:RELEASE_VERSION
       - name: Engine integration tests
         run: python -m unittest discover -s ai_worker -p "test_*.py"
+      - name: Verify candidate executable and record installer hash
+        if: needs.prepare.outputs.candidate == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $PWD "app/$env:RELEASE_VERSION/Media Scaler.exe"
+          $info = (Get-Item -LiteralPath $app).VersionInfo
+          $actual = "$($info.ProductMajorPart).$($info.ProductMinorPart).$($info.ProductBuildPart).$($info.ProductPrivatePart)"
+          $build = ((Select-String '^version:' pubspec.yaml).Line.Split('+')[-1]).Trim()
+          if ($actual -ne "$env:RELEASE_VERSION.$build") { throw "Unexpected product version: $actual" }
+          Get-FileHash -Algorithm SHA256 -LiteralPath "dist/MediaScaler-$env:RELEASE_VERSION-windows-setup.exe" |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" } |
+            Set-Content -Encoding ascii dist/SHA256SUMS-windows.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: dist/*.exe
+          name: ${{ needs.prepare.outputs.candidate == 'true' && 'candidate-windows-x64' || 'windows-installer' }}
+          path: |
+            dist/*.exe
+            dist/SHA256SUMS-windows.txt
           if-no-files-found: error
   macos:
     needs: prepare
@@ -110,8 +127,8 @@ jobs:
           python scripts/build_worker.py
       - name: Install Developer ID certificate and notarization key
         id: signing
+        if: needs.prepare.outputs.publish == 'true'
         env:
-          VERIFY_CANDIDATE: ${{ needs.prepare.outputs.candidate }}
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
@@ -120,12 +137,6 @@ jobs:
         run: |
           for variable in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
             if [ -z "${!variable:-}" ]; then
-              if [ "$VERIFY_CANDIDATE" = true ]; then
-                echo "::warning::Signing configuration is incomplete. Building an ad-hoc verification artifact."
-                echo "notarize=0" >> "$GITHUB_OUTPUT"
-                echo "Signature: ad hoc. Apple notarization and Gatekeeper acceptance unverified." >> "$GITHUB_STEP_SUMMARY"
-                exit 0
-              fi
               echo "::error::Required GitHub secret is missing: $variable"
               exit 1
             fi

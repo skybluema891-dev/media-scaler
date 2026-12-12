@@ -1,0 +1,12 @@
+diff --git a/packages/flutter_tools/lib/src/isolated/native_assets/macos/native_assets_host.dart b/packages/flutter_tools/lib/src/isolated/native_assets/macos/native_assets_host.dart
+--- a/packages/flutter_tools/lib/src/isolated/native_assets/macos/native_assets_host.dart
++++ b/packages/flutter_tools/lib/src/isolated/native_assets/macos/native_assets_host.dart
+@@ -307,7 +307,7 @@
+     'arm64': Architecture.arm64,
+     'x86_64': Architecture.x64,
+   };
+-  final architectureHeaderPattern = RegExp(r'^[^(]+( \(architecture (.+)\))?:$');
++  final architectureHeaderPattern = RegExp(r'^.+?( \(architecture (.+)\))?:$');
+   final Iterator<String> lines = output.trim().split('\n').iterator;
+   Architecture? currentArchitecture;
+   final architectureSections = <Architecture?, List<String>>{};

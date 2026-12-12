@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/media_item.dart';
 import 'app_settings.dart';
 import 'app_logger.dart';
+import 'macos_storage.dart';
 import 'conversion_progress.dart';
 import 'ffmpeg_service.dart';
 import 'output_name.dart';
@@ -252,7 +253,8 @@ class AiService {
   }
 
   static Future<Directory> previewFolder() async {
-    final support = await getApplicationSupportDirectory();
+    final support =
+        managedMacDataDirectory ?? await getApplicationSupportDirectory();
     final previews = Directory(p.join(support.path, 'previews'));
     await previews.create(recursive: true);
     return previews.createTemp('comparison-');

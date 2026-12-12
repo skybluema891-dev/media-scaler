@@ -24,7 +24,7 @@ if [ "$REQUIRE_NOTARIZATION" = "1" ]; then
     exit 1
   fi
 fi
-flutter pub get
+flutter pub get --enforce-lockfile
 # Flutter 3.47's LSP client can truncate JSON messages when the project path
 # contains multibyte characters. The Dart CLI performs the same source
 # analysis without that transport bug.

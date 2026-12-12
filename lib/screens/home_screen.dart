@@ -669,8 +669,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String? _sizeSummary(MediaItem item) {
     final useCurrentSettings = !_processing && item.state == JobState.waiting;
-    if (useCurrentSettings && settings.scaleMode != ScaleMode.resize)
+    if (useCurrentSettings && settings.scaleMode != ScaleMode.resize) {
       return null;
+    }
     if (item.analyzing) return '寸法を解析中…';
     if (item.analysisError != null) return '寸法を取得できませんでした';
     final source = item.info?.pixels;

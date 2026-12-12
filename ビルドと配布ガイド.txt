@@ -35,7 +35,9 @@ Mac上でFlutter、Python 3.13、Homebrewを用意します。
   bash scripts/build_macos.sh
 ARMとIntelはそれぞれの環境で作ります。このWindows PCでは未検証です。
 標準はアドホック署名です。一般公開にはDeveloper ID署名と公証が必要です。
-MACOS_SIGN_IDENTITYとNOTARY_PROFILEを設定すると署名・公証に利用します。
+正式配布時は REQUIRE_MACOS_NOTARIZATION=1 と MACOS_SIGN_IDENTITY、
+NOTARY_KEY_PATH、APPLE_API_KEY_ID、APPLE_API_ISSUER_ID を設定します。
+詳細は docs/macOS正式署名と公証.md を参照してください。
 資格情報の登録は利用者がMacのキーチェーンで行ってください。
 
 【GitHub Actions】

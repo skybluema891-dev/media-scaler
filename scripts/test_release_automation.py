@@ -43,11 +43,16 @@ class ReleaseTests(unittest.TestCase):
             event = {'repository': {'default_branch': 'main'},
                      'inputs': {'verify_candidate': 'true'}}
             (root / 'event.json').write_text(json.dumps(event))
-            for ref in ('refs/heads/windows2-full-acceptance', 'refs/heads/main', 'refs/tags/v1.2.6'):
+            for event_name, ref in (
+                ('workflow_dispatch', 'refs/heads/windows2-full-acceptance'),
+                ('workflow_dispatch', 'refs/heads/main'),
+                ('workflow_dispatch', 'refs/tags/v1.2.6'),
+                ('push', 'refs/heads/codex/desktop-candidate-20261212'),
+            ):
                 output = root / 'output'
                 output.write_text('')
                 env = {'GITHUB_EVENT_PATH': str(root / 'event.json'), 'GITHUB_REF': ref,
-                       'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_OUTPUT': str(output)}
+                       'GITHUB_EVENT_NAME': event_name, 'GITHUB_OUTPUT': str(output)}
                 with self.subTest(ref=ref), patch.object(automation, 'ROOT', root), \
                      patch.dict(automation.os.environ, env), patch.object(automation, 'api') as api:
                     automation.plan()

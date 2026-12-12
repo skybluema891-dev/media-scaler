@@ -1,6 +1,6 @@
 # Media Scaler
 
-Windows / macOS 共通のFlutterソースで動く、画像・動画のアップスケール／ダウンスケールアプリです。バージョン1.2.5ではWindowsの更新検出を安定化し、タイトルバーへ実行中のバージョンを表示します。
+Windows / macOS 共通のFlutterソースで動く、画像・動画のアップスケール／ダウンスケールアプリです。このブランチの開発版は 1.2.9+14、一般公開版は v1.2.5（2026年12月12日時点）です。
 
 配布先は [GitHub Releases](https://github.com/skybluema891-dev/media-scaler/releases/latest) です。GitHub接続と更新運用は [自動リリースと更新通知](docs/自動リリースと更新通知.md) を参照してください。更新先は設定済みです。以前の1.1.2からは最初の1回だけ手動インストールしてください。
 
@@ -27,7 +27,7 @@ Windows では旧版と同じインストール ID と `%APPDATA%\com.example\me
 
 ## Windowsの開発と引き継ぎ
 
-今後の主開発PCはWindows 2です。3フォルダの作成、依存復元、ビルド、受け入れ確認は [Windows 2引き継ぎ手順](docs/Windows2引き継ぎ.md) を参照してください。
+Windows 2 と MacBook は共通ソースを使い、各OSで受け入れを行います。各端末の手順は [Windows 2引き継ぎ手順](docs/Windows2引き継ぎ.md) と [MacBookでの開発と受け入れ](docs/MacBook開発.md) を参照してください。
 
 1. Flutter SDKを用意します。
 2. Windows版にはFFmpegとFFprobeが同梱済みです。macOS版は `FFmpeg導入ガイド.txt` を参照してください。
@@ -47,7 +47,7 @@ pwsh -File scripts/build_windows.ps1
 ```
 
 ```bash
-flutter build macos
+bash scripts/build_macos.sh
 ```
 
 WindowsビルドではGPL版FFmpegが実行ファイルの隣へ自動コピーされます。再配布時は同梱した `FFMPEG-LICENSE.txt` を保持し、`FFmpeg導入ガイド.txt` の注意事項を確認してください。

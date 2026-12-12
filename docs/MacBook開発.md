@@ -1,0 +1,19 @@
+# MacBookでの開発と受け入れ
+
+GitHubで `windows2-full-acceptance` と Draft PR #1 を確認し、作業専用ブランチへ取り込む。既存の Git と設定を移動せず、専用親の「開発環境」内に Mac 用作業ツリーを置く。「完成アプリ」と「ユーザーデータ」は専用親の既存フォルダーを使う。
+
+端末内の開発ルートに共通managerのschema 4対応表 `app-layout.json` を置く。開発は `.`、完成・データは対応する既存領域のローカルパスを指定し、`data_mode` は `portable`。対応表はGit対象外。共通managerで `context` を確認してから `test --defer` と `build --version <版> --defer` を実行する。app-workflow.jsonがネイティブOSを判定して該当スクリプトを呼ぶ。
+
+Flutter 3.47.3、Xcode、HomebrewのFFmpegとdylibbundler、Python 3.13を使う。FlutterはPATHまたは `tools/sdk/flutter/bin` から解決する。端末内venvの `python -m pip install -r ai_worker/requirements.txt`、`python scripts/prepare_tools.py`、`python scripts/build_worker.py` でAI依存を復元。公開用の認証は [macOSの署名と公証](macOS正式署名と公証.md) を参照する。
+
+Flutter 3.47.3の `parseOtoolArchitectureSections` は括弧を含むディレクトリで、`otool -D` の見出しを解析できず止まる。該当する場合はこのプロジェクト専用のFlutter SDKを用意し、次のパッチをそのSDKのGitルートで適用する。共有SDKには適用しない。
+
+```sh
+git -C tools/sdk/flutter apply "$PWD/config/flutter-3.47.3-macos-path.patch"
+```
+
+Mac候補は `EXPECTED_ARCH=$(uname -m) RELEASE_VERSION=<版> bash scripts/verify_macos_candidate.sh` でZIP・DMGから検査する。検証済みのローカル版は共通managerの `run --purpose promote -- python3 scripts/promote_local_macos.py --version <版>` で完成領域に配置する。配置先の `Mac-<CPU>-<版>/media_scaler.app` を開く。配布用ZIP/DMGの.appには端末固有の設定先を同梱しない。
+
+管理版は初回だけ同じbundle IDのUserDefaultsを読み、「ユーザーデータ」の `shared_preferences.json` を作成する。旧設定を保存したまま、次回からは管理版のJSONを更新する。ログと比較用ファイルも同領域に保存する。公開版は元のUserDefaultsを使う。復旧時はアプリを閉じ、旧版と元の設定を使える状態で保持する。
+
+同じ製品SHAをWindows 2で取得し、既存venv・SDK・Innoを再利用して `python -B scripts/manage_windows.py test --defer`、`python -B scripts/manage_windows.py build --version <版> --defer` で確認する。候補で通常画像・H.264/H.265・音声・GPU/CPU・AI・キャンセル・同名保護・保存と再起動を試し、版とSHA、パッケージハッシュ、結果を記録する。完了前に各端末で共通のfinishを使う。
