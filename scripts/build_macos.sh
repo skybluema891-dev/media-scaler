@@ -4,6 +4,14 @@ cd "$(dirname "$0")/.."
 VERSION="${1:-$(sed -n 's/^version: \([^+]*\).*/\1/p' pubspec.yaml)}"
 ARCH="$(uname -m)"
 APP="$PWD/build/macos/Build/Products/Release/media_scaler.app"
+# Xcode's package resolver uses a temporary Unix socket. Refer to the same
+# managed scratch directory by a short path when the native path is deep.
+if [ -n "${CODEX_VERIFY_DIR:-}" ]; then
+  SHORT_TMP="$(mktemp -d /private/tmp/media-xc.XXXXXX)"
+  trap 'unlink "$SHORT_TMP/temp"; rmdir "$SHORT_TMP"' EXIT
+  ln -s "$CODEX_VERIFY_DIR" "$SHORT_TMP/temp"
+  export TMPDIR="$SHORT_TMP/temp/" TMP="$SHORT_TMP/temp/" TEMP="$SHORT_TMP/temp/"
+fi
 # Local builds may use ad-hoc signing. Release builds set
 # REQUIRE_MACOS_NOTARIZATION=1 and must use Developer ID + Apple notarization.
 REQUIRE_NOTARIZATION="${REQUIRE_MACOS_NOTARIZATION:-0}"
