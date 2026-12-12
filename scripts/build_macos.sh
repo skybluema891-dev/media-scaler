@@ -32,6 +32,23 @@ if [ "$REQUIRE_NOTARIZATION" = "1" ]; then
     exit 1
   fi
 fi
+# Keep WebP output and video encoders available in every packaged build.
+if [ "$(command -v ffmpeg || true)" != /opt/local/bin/ffmpeg ]; then
+  FFMPEG_FORMULA=ffmpeg-full
+  FFMPEG_PREFIX="$(brew --prefix "$FFMPEG_FORMULA")"
+  export PATH="$FFMPEG_PREFIX/bin:$PATH"
+  if [ "$(command -v ffmpeg || true)" != "$FFMPEG_PREFIX/bin/ffmpeg" ]; then
+    echo "Install Homebrew ffmpeg-full before building Media Scaler." >&2
+    exit 1
+  fi
+fi
+encoders="$(ffmpeg -hide_banner -encoders)"
+for encoder in libwebp libx264 libx265 h264_videotoolbox hevc_videotoolbox; do
+  if ! grep -Eq "[[:space:]]$encoder[[:space:]]" <<< "$encoders"; then
+    echo "FFmpeg is missing the required encoder: $encoder" >&2
+    exit 1
+  fi
+done
 flutter pub get --enforce-lockfile
 # Flutter 3.47's LSP client can truncate JSON messages when the project path
 # contains multibyte characters. The Dart CLI performs the same source
@@ -77,7 +94,7 @@ if [ "$(command -v ffmpeg)" = /opt/local/bin/ffmpeg ]; then
       awk '{sub(/^[[:space:]]+/, ""); n=split($0, parts, "/"); if ($0 ~ /^\/opt\/local\/share\// && tolower(parts[n]) ~ /(license|copying|copyright)/) print}')
   done < <(awk '$NF == "(active)" {print $1}' "$LICENSES/macports-installed.txt")
 else
-  for formula in ffmpeg $(brew deps ffmpeg); do
+  for formula in "$FFMPEG_FORMULA" $(brew deps "$FFMPEG_FORMULA"); do
     prefix="$(brew --prefix "$formula")"
     mkdir -p "$LICENSES/$formula"
     find "$prefix" -maxdepth 1 -type f \( -iname '*license*' -o -iname '*copying*' \) \

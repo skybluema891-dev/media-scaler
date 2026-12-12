@@ -48,6 +48,11 @@ for package in "$APP" "$SCRATCH/zip/media_scaler.app"; do
     spctl --assess --type execute "$package"
   fi
 done
+# Use the packaged FFmpeg, including its bundled WebP encoder.
+FFMPEG="$APP/Contents/Resources/tools/ffmpeg/macos/ffmpeg"
+"$FFMPEG" -v error -f lavfi -i color=red:s=32x48 -frames:v 1 "$SCRATCH/input.webp"
+"$FFMPEG" -v error -i "$SCRATCH/input.webp" -vf scale=64:96 -frames:v 1 "$SCRATCH/output.webp"
+"$FFMPEG" -v error -i "$SCRATCH/output.webp" -f null -
 MEDIA_SCALER_TEST_APP="$APP/Contents/Resources" python -m unittest discover -s ai_worker -p 'test_*.py'
 cd "$SCRATCH"
 "$APP/Contents/MacOS/media_scaler" > "$SCRATCH/gui.log" 2>&1 &

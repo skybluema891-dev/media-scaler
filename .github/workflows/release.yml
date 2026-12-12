@@ -82,6 +82,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           UPDATE_REPOSITORY: ${{ github.repository }}
         run: |
+          $env:MEDIA_SCALER_TEST_FFMPEG_DIR = (Resolve-Path tools/ffmpeg/windows).Path
           ./scripts/build_windows.ps1 -Version $env:RELEASE_VERSION
       - name: Engine integration tests
         run: python -m unittest discover -s ai_worker -p "test_*.py"
@@ -127,7 +128,7 @@ jobs:
           python-version: '3.13'
       - name: Install FFmpeg and dylibbundler on Apple Silicon
         if: runner.arch == 'ARM64'
-        run: brew install ffmpeg dylibbundler
+        run: brew install ffmpeg-full dylibbundler
       - name: Install Intel FFmpeg from MacPorts binaries
         if: runner.arch == 'X64'
         timeout-minutes: 15
