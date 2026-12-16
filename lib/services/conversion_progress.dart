@@ -27,7 +27,12 @@ class ConversionProgress {
   }
 
   void retry(Duration elapsed) {
-    value = _previous = 0;
+    value = 0;
+    resetEstimate(elapsed);
+  }
+
+  void resetEstimate(Duration elapsed) {
+    _previous = value;
     _rate = null;
     _samples = 0;
     _sampleTime = elapsed;

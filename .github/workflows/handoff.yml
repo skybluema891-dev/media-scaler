@@ -2,17 +2,7 @@ name: Check development handoff
 on:
   push:
     branches: ['**']
-    paths:
-      - 'AGENTS.md'
-      - 'docs/開発引き継ぎ.md'
-      - 'scripts/check_handoff.py'
-      - '.github/workflows/handoff.yml'
   pull_request:
-    paths:
-      - 'AGENTS.md'
-      - 'docs/開発引き継ぎ.md'
-      - 'scripts/check_handoff.py'
-      - '.github/workflows/handoff.yml'
 permissions:
   contents: read
 jobs:
@@ -26,7 +16,12 @@ jobs:
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -B scripts/check_handoff.py
+      - run: python -B -m unittest discover -s scripts -p test_handoff.py
+      - run: python -B scripts/check_handoff.py --ci

@@ -6,12 +6,14 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'scripts/check_handoff.py'
+      - 'scripts/test_handoff.py'
       - '.github/workflows/handoff.yml'
       - '.github/workflows/release.yml'
   pull_request:
     paths-ignore:
       - '**/*.md'
       - 'scripts/check_handoff.py'
+      - 'scripts/test_handoff.py'
       - '.github/workflows/handoff.yml'
       - '.github/workflows/release.yml'
   workflow_dispatch:

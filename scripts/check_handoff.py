@@ -1,5 +1,10 @@
 """Check that the shared development handoff has all required fields."""
+import argparse
+import json
+import os
 from pathlib import Path
+import subprocess
+import unicodedata
 import re
 import sys
 
@@ -62,11 +67,80 @@ def validate(markdown):
     return errors
 
 
-def main():
+ROOT = HANDOFF.parents[1]
+RECORD = HANDOFF.relative_to(ROOT).as_posix()
+CHECK_ONLY = {"scripts/check_handoff.py", "scripts/test_handoff.py",
+              ".github/workflows/handoff.yml"}
+
+
+def requires_record(path):
+    return (path not in CHECK_ONLY and not path.endswith(".md") and
+            (path.startswith(("lib/", "test/", "ai_worker/", "windows/", "macos/",
+                              "windows_launcher/", "tools/", "config/", "packaging/",
+                              "scripts/", ".github/workflows/")) or
+             path in {"pubspec.yaml", "pubspec.lock", "app-workflow.json",
+                      "analysis_options.yaml", "THIRD_PARTY_NOTICES.txt",
+                      "パラメーター設定ガイド.txt"}))
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT).decode("utf-8-sig")
+
+
+def ci_base(event):
+    if "pull_request" in event:
+        return git("merge-base", event["pull_request"]["base"]["sha"], "HEAD").strip()
+    before = event["before"]
+    if before.strip("0"):
+        return before
+    # First branch push: compare with the default branch, not an unrelated parent.
+    default = "origin/" + event["repository"]["default_branch"]
     try:
-        errors = validate(HANDOFF.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError) as error:
-        print(f"引き継ぎ記録を読めません: {error}", file=sys.stderr)
+        base = git("merge-base", default, "HEAD").strip()
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1:
+            raise
+        base = None
+    if base and base != git("rev-parse", "HEAD").strip():
+        return base
+    # Orphan or first push of the default branch.
+    if base and event["ref"] != "refs/heads/" + event["repository"]["default_branch"]:
+        return base
+    return subprocess.check_output(
+        ["git", "hash-object", "-w", "-t", "tree", "--stdin"], cwd=ROOT, input=b""
+    ).decode().strip()
+
+
+def changes(base, staged=False, committed=False):
+    args = ["--cached"] if staged or committed else []
+    files = git("diff", "--name-only", "--no-renames", "-z", *args, base, "--")
+    if not staged and not committed:
+        files += git("ls-files", "-z", "--others", "--exclude-standard")
+    return {unicodedata.normalize("NFC", name) for name in files.split("\0") if name}
+
+
+def check_changes(paths):
+    if RECORD not in paths and any(map(requires_record, paths)):
+        return ["製品・テスト・配布変更に対応する開発引き継ぎの更新がありません"]
+    return []
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    base = parser.add_mutually_exclusive_group()
+    base.add_argument("--base", default="HEAD", help="compare working tree with this commit")
+    base.add_argument("--ci", action="store_true", help="read GitHub push or PR event")
+    parser.add_argument("--staged", action="store_true", help="only inspect the index")
+    args = parser.parse_args()
+    try:
+        revision = args.base
+        if args.ci:
+            event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+            revision = ci_base(event)
+        text = git("show", ":" + RECORD) if args.staged else HANDOFF.read_text(encoding="utf-8-sig")
+        errors = validate(text) + check_changes(changes(revision, args.staged, args.ci))
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
+        print(f"引き継ぎ記録またはGit差分を読めません: {error}", file=sys.stderr)
         return 1
     if errors:
         print("\n".join(errors), file=sys.stderr)

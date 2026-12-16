@@ -19,3 +19,9 @@ Mac候補は `EXPECTED_ARCH=$(uname -m) RELEASE_VERSION=<版> bash scripts/verif
 管理版は初回だけ同じbundle IDのUserDefaultsを読み、「ユーザーデータ」の `shared_preferences.json` を作成する。旧設定を保存したまま、次回からは管理版のJSONを更新する。ログと比較用ファイルも同領域に保存する。公開版は元のUserDefaultsを使う。復旧時はアプリを閉じ、旧版と元の設定を使える状態で保持する。
 
 同じ製品SHAをWindows 2で取得し、既存venv・SDK・Innoを再利用して `python -B scripts/manage_windows.py test --defer`、`python -B scripts/manage_windows.py build --version <版> --defer` で確認する。候補で通常画像・H.264/H.265・音声・GPU/CPU・AI・キャンセル・同名保護・保存と再起動を試し、版とSHA、パッケージハッシュ、結果を記録する。完了前に各端末で共通のfinishを使う。
+
+## 共通の差分検査
+
+Windows 2とMacBookで同じ `python -B scripts/check_handoff.py` を使う。既定はHEADと作業ツリー（未追跡を含む）、`--staged` はHEADとインデックスの差分とその記録本文、`--base <SHA>` は指定基点からの差分。製品・テスト・AI・OS別コード、設定・依存・同梱資料、ビルド・配布スクリプトとワークフローの範囲は `requires_record` が定義する。Markdownと引き継ぎ検査自体の変更だけなら記録の差分は要求しない。23項目の本文検査は毎回行う。
+
+CIはブランチpushの直前SHA、初回は既定ブランチとの共通祖先（新規履歴なら空ツリー）、PRはbaseとの共通祖先からheadまでを比較する。公開・統合のためにCIでブランチを書き換えない。製品コミットで実装と未検証項目を記録し、実機結果は製品SHAを指す後続文書で追記する。差分検査は実機結果の真偽を判定しない。両OSの担当者は日付・バイナリ・SHAと証跡を照合する。`release.yml` 単独の変更で候補が必要なら、対象ブランチで `verify_candidate=true` を明示実行する。
