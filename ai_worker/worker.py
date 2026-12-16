@@ -80,6 +80,13 @@ class Engine:
                 raise ValueError("AIモデルがありません。アプリを再インストールしてください。")
         self.binary = model_path.parent / ("realesrgan-ncnn-vulkan.exe" if os.name == "nt"
                                           else "realesrgan-ncnn-vulkan")
+        # The macOS Vulkan CLI can crash building long UTF-8 model filenames.
+        # Keep input/output absolute and resolve only the model under its parent.
+        self.gpu_cwd = model_path.parent.absolute() if sys.platform == "darwin" else None
+        self.gpu_models = model_path.name if self.gpu_cwd else native_tool_path(args.models)
+        if self.gpu_cwd:
+            self.binary = self.binary.absolute()
+            self.temp = self.temp.absolute()
         self.device_reported = False
         if os.name == "nt" and self.gpu:
             # The bundled Vulkan CLI joins paths with '/', including batch files.
@@ -143,12 +150,13 @@ class Engine:
             rgb.save(src, compress_level=1)
             dst.unlink(missing_ok=True)
             cmd = [str(self.binary), "-i", native_tool_path(src), "-o", native_tool_path(dst),
-                   "-m", native_tool_path(self.args.models), "-n", self.model,
+                   "-m", self.gpu_models, "-n", self.model,
                    "-s", str(self.native_scale), "-t", "128", "-j", "1:1:1"]
             if self.args.quality == "high" and self.args.kind == "image":
                 cmd.append("-x")
             try:
-                result = subprocess.run(cmd, capture_output=True, timeout=300, creationflags=FLAGS)
+                result = subprocess.run(cmd, capture_output=True, timeout=300, cwd=self.gpu_cwd,
+                                        creationflags=FLAGS)
                 if result.returncode or not dst.exists():
                     raise RuntimeError(result.stderr.decode("utf-8", errors="replace")[-1500:])
                 with Image.open(dst) as im:
@@ -156,7 +164,7 @@ class Engine:
                 if not self.device_reported:
                     emit(device="GPU（Vulkan / Metal）", stage="AI処理中")
                     self.device_reported = True
-            except (RuntimeError, subprocess.TimeoutExpired) as error:
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 print(str(error), file=sys.stderr)
                 self.gpu = False
                 self.device_reported = True
@@ -189,7 +197,7 @@ class Engine:
         for index, image in enumerate(images):
             image.save(inputs / f"{index:05d}.png", compress_level=1)
         cmd = [str(self.binary), "-i", native_tool_path(inputs), "-o", native_tool_path(outputs),
-               "-m", native_tool_path(self.args.models), "-n", self.model,
+               "-m", self.gpu_models, "-n", self.model,
                "-s", str(self.native_scale), "-t", "128", "-j", "2:2:2", "-f", "png"]
         # TTA (-x) multiplies video processing time dramatically. High quality
         # video still uses the selected x4 model; TTA is reserved for images.
@@ -197,7 +205,7 @@ class Engine:
         self.device_reported = True
         completed = 0
         try:
-            for result in gpu_frames(cmd, outputs, images, self.native_scale):
+            for result in gpu_frames(cmd, outputs, images, self.native_scale, cwd=self.gpu_cwd):
                 completed += 1
                 yield result
         except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, SyntaxError) as error:
@@ -208,12 +216,12 @@ class Engine:
             yield from (self.enhance(image) for image in images[completed:])
 
 
-def gpu_frames(cmd, outputs, images, scale, timeout=1800):
+def gpu_frames(cmd, outputs, images, scale, timeout=1800, cwd=None):
     """Pipeline decoded, ordered PNGs into the encoder while Vulkan is running."""
     deadline = time.monotonic() + timeout
     # File-backed stderr and discarded stdout cannot block a noisy child.
     with (outputs.parent / "gpu.log").open("w+b") as log:
-        process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log,
+        process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log, cwd=cwd,
                                    creationflags=FLAGS)
         try:
             for index, source in enumerate(images):

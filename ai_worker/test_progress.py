@@ -53,9 +53,38 @@ else: sys.exit(5)
             (self.root / "consumed").touch()
             self.assertEqual(len(list(frames)), 1)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS Vulkan model path")
+    def test_long_utf8_model_path_for_image_and_video(self):
+        model = self.root / ("日本語 " * 14) / ("開発 " * 18) / "models"
+        model.mkdir(parents=True)
+        for suffix in (".bin", ".param"):
+            (model / ("realesr-animevideov3-x2" + suffix)).touch()
+        self.assertGreater(len(bytes(model)), 255)
+        tool = model.parent / "realesrgan-ncnn-vulkan"
+        tool.write_text("""#!/bin/sh
+set -eu
+test "$6" = models
+test -f "$6/realesr-animevideov3-x2.param"
+if [ -d "$2" ]; then
+    cp fixture.png "$4/00000.png"
+else
+    cp fixture.png "$4"
+fi
+""")
+        tool.chmod(0o700)
+        (model.parent / "fixture.png").write_bytes(self.source.read_bytes())
+        args = SimpleNamespace(models=str(model), quality="fast", scale=2, gpu=True, kind="image")
+        with contextlib.redirect_stdout(io.StringIO()):
+            engine = worker.Engine(args, self.root)
+            self.assertEqual(engine.enhance(self.frames[0]).size, (32, 32))
+            args.kind = "video"
+            self.assertEqual([f.size for f in engine.enhance_batch(self.frames[:1])], [(32, 32)])
+            self.assertTrue(engine.gpu)
+
     def test_abnormal_exit_retries_only_unwritten_frames(self):
         engine = worker.Engine.__new__(worker.Engine)
         engine.temp, engine.binary = self.root, Path(sys.executable)
+        engine.gpu_cwd, engine.gpu_models = None, str(self.root)
         engine.args = SimpleNamespace(models=str(self.root), quality="fast", kind="video")
         engine.gpu, engine.model, engine.native_scale = True, "test", 2
         cmd = self.child("""
