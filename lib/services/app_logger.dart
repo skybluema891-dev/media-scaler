@@ -3,11 +3,14 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'macos_storage.dart';
+
 class AppLogger {
   static File? _file;
   static Future<File> get file async {
     if (_file != null) return _file!;
-    final base = await getApplicationSupportDirectory();
+    final base =
+        managedMacDataDirectory ?? await getApplicationSupportDirectory();
     final directory = Directory(p.join(base.path, 'logs'));
     await directory.create(recursive: true);
     final value = File(p.join(directory.path, 'media_scaler.log'));

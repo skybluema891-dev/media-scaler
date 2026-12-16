@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/media_item.dart';
 import 'app_settings.dart';
 import 'app_logger.dart';
+import 'macos_storage.dart';
 import 'conversion_progress.dart';
 import 'ffmpeg_service.dart';
 import 'output_name.dart';
@@ -81,7 +82,8 @@ class AiService {
     final watch = Stopwatch()..start();
     Timer? ticker;
     final progress = ConversionProgress();
-    String? pendingStage;
+    String? pendingStage = 'AIエンジンを起動中';
+    String? device;
     String? reportedStage;
     void report() {
       if (_cancelled) return;
@@ -90,6 +92,7 @@ class AiService {
         onStage?.call(reportedStage!);
       }
       final elapsed = watch.elapsed;
+      // GPU batches and CPU fallback have different rates. Avoid a stale ETA.
       onProgress(progress.value, elapsed, progress.remaining(elapsed));
     }
 
@@ -158,7 +161,6 @@ class AiService {
       );
       final process = await Process.start(exe, args);
       _process = process;
-      if (_cancelled) await cancel();
       // Coalesce tile/frame events into visible updates. Always report completion.
       ticker = Timer.periodic(
         const Duration(milliseconds: 250),
@@ -184,16 +186,25 @@ class AiService {
                 );
               }
               if (event['stage'] is String) {
-                pendingStage = event['stage'] as String;
+                pendingStage = event['stage'] == '完了'
+                    ? '保存中'
+                    : event['stage'] as String;
+              }
+              if (event['device'] is String) {
+                if (device != event['device']) {
+                  device = event['device'] as String;
+                  progress.resetEstimate(watch.elapsed);
+                }
               }
               if (event['error'] is String) error = event['error'] as String;
             } catch (_) {}
           });
+      if (_cancelled) await cancel();
       final code = await process.exitCode;
       await Future.wait([stderrDone, stdoutDone]);
       _process = null;
       await AppLogger.write(
-        'AI終了コード $code / ${settings.aiModel} / ${settings.aiQuality.name}\n$errors',
+        'AI終了コード $code / ${device ?? '準備中'} / ${settings.aiModel} / ${settings.aiQuality.name}\n$errors',
       );
       if (_cancelled) throw const ConversionException('キャンセルしました。');
       if (code != 0 || !await File(output).exists()) {
@@ -230,6 +241,7 @@ class AiService {
         await File(target).delete();
         rethrow;
       }
+      pendingStage = '完了';
       progress.update(1);
       report();
       return target;
@@ -252,7 +264,8 @@ class AiService {
   }
 
   static Future<Directory> previewFolder() async {
-    final support = await getApplicationSupportDirectory();
+    final support =
+        managedMacDataDirectory ?? await getApplicationSupportDirectory();
     final previews = Directory(p.join(support.path, 'previews'));
     await previews.create(recursive: true);
     return previews.createTemp('comparison-');

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
@@ -43,12 +44,37 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _dragging = false;
   bool _processing = false;
   MediaItem? _selected;
+  late final AppLifecycleListener _lifecycle;
+  Future<void>? _activeJob;
+
+  Future<void> _track(Future<void> Function() start) async {
+    final job = _activeJob = start();
+    try {
+      await job;
+    } finally {
+      _activeJob = null;
+    }
+  }
+
+  Future<AppExitResponse> _exit() async {
+    final job = _activeJob;
+    if (job != null) {
+      if (!_cancelRequested) await _cancel();
+      // A completed preview may still be displaying its modal dialog.
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+      await job;
+    }
+    return AppExitResponse.exit;
+  }
 
   AppSettings get settings => widget.settings;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: _exit);
     _items.addAll(widget.initialItems);
     _selected = _items.firstOrNull;
     _widthController.text = '${settings.customWidth}';
@@ -63,6 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _widthController.dispose();
     _heightController.dispose();
     super.dispose();
@@ -359,6 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
     Directory? directory;
     try {
       directory = await AiService.previewFolder();
+      if (_cancelRequested) return;
       final previewPath = directory.path;
       final output = await _ai.convert(
         item: item,
@@ -519,7 +547,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   FilledButton.icon(
                     onPressed: !_processing && _items.isNotEmpty
-                        ? _startAll
+                        ? () => _track(_startAll)
                         : null,
                     icon: const Icon(Icons.play_arrow),
                     label: const Text('すべて変換開始'),
@@ -669,8 +697,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String? _sizeSummary(MediaItem item) {
     final useCurrentSettings = !_processing && item.state == JobState.waiting;
-    if (useCurrentSettings && settings.scaleMode != ScaleMode.resize)
+    if (useCurrentSettings && settings.scaleMode != ScaleMode.resize) {
       return null;
+    }
     if (item.analyzing) return '寸法を解析中…';
     if (item.analysisError != null) return '寸法を取得できませんでした';
     final source = item.info?.pixels;
@@ -708,11 +737,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final details =
         '${item.kind == MediaKind.image ? '画像' : '動画'} ・ ${formatBytes(item.sizeBytes)}';
     final size = _sizeSummary(item);
-    final percent = (item.progress * 100).round();
+    final percent = (item.progress * 100).floor();
     final elapsed = formatDuration(item.elapsed);
     final remaining = item.remaining;
     final progressText =
-        '$_stage ・ $percent% ・ 経過 $elapsed'
+        '$_stage${percent > 0 ? ' ・ $percent%' : ''} ・ 経過 $elapsed'
         '${remaining == null ? '' : ' ・ 残り約 ${formatDuration(remaining)}'}';
     final status = switch (item.state) {
       JobState.waiting => ('待機中', Icons.schedule, colors.onSurfaceVariant),
@@ -769,7 +798,9 @@ class _HomeScreenState extends State<HomeScreen> {
               Text(size, style: Theme.of(context).textTheme.bodySmall),
             if (item.state == JobState.processing) ...[
               const SizedBox(height: 4),
-              LinearProgressIndicator(value: item.progress),
+              LinearProgressIndicator(
+                value: item.progress > 0 ? item.progress : null,
+              ),
               Text(progressText, style: Theme.of(context).textTheme.bodySmall),
             ],
             if (item.errorMessage != null && item.state == JobState.error)
@@ -940,7 +971,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               OutlinedButton.icon(
                 onPressed: !_processing && _selected?.kind == MediaKind.image
-                    ? _preview
+                    ? () => _track(_preview)
                     : null,
                 icon: const Icon(Icons.compare),
                 label: const Text('画像のAI比較プレビュー'),

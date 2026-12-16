@@ -65,10 +65,13 @@ def plan():
         result = subprocess.run(['git', 'show', before + ':pubspec.yaml'], capture_output=True, text=True)
         if result.returncode == 0:
             previous = result.stdout
-    # A manual candidate run verifies packages, including on main or a tag.
-    # It never enters the release lookup, tag creation or publication path.
-    candidate = (os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
-                 and str(event.get('inputs', {}).get('verify_candidate', '')).lower() == 'true')
+    # Candidate branches and explicit verification dispatches cannot publish.
+    event_name = os.environ['GITHUB_EVENT_NAME']
+    ref = os.environ['GITHUB_REF']
+    candidate = (
+        event_name == 'workflow_dispatch'
+        and str(event.get('inputs', {}).get('verify_candidate', '')).lower() == 'true'
+    ) or (event_name == 'push' and ref.startswith('refs/heads/codex/desktop-candidate-'))
     publish = not candidate and should_publish(
         os.environ['GITHUB_EVENT_NAME'], os.environ['GITHUB_REF'],
         event['repository']['default_branch'], version, previous)

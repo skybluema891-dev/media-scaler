@@ -4,11 +4,13 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'app_theme.dart';
 import 'screens/home_screen.dart';
 import 'services/app_settings.dart';
+import 'services/macos_storage.dart';
 import 'services/windows_storage.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   configureWindowsStorage();
+  await configureMacOSStorage();
   final settings = await AppSettings.load();
   final package = await PackageInfo.fromPlatform();
   runApp(MediaScalerApp(settings: settings, version: package.version));

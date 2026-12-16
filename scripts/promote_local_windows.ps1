@@ -46,8 +46,12 @@ $setup = Join-Path $app.FullName 'Media Scaler Setup.exe'
 $runtime = Join-Path $app.FullName 'runtime.json'
 $exeInfo = Get-PackageVersionInfo (Join-Path $app.FullName 'Media Scaler.exe')
 $setupInfo = Get-PackageVersionInfo $installer
+$exeNumericVersion = "$($exeInfo.ProductMajorPart).$($exeInfo.ProductMinorPart).$($exeInfo.ProductBuildPart)"
+# Flutter includes +BUILD in the string resource when a build number is supplied.
+$exeVersionStrings = @($Version, "$Version+$($exeInfo.ProductPrivatePart)")
 if (
-    $exeInfo.ProductName -ne 'Media Scaler' -or $exeInfo.ProductVersion -ne $Version -or
+    $exeInfo.ProductName -ne 'Media Scaler' -or $exeNumericVersion -ne $Version -or
+    $exeInfo.ProductVersion -notin $exeVersionStrings -or
     $setupInfo.ProductName.Trim() -ne 'Media Scaler' -or $setupInfo.ProductVersion.Trim() -ne $Version -or
     (Test-Path -LiteralPath $destination) -or (Test-Path -LiteralPath $setup) -or
     -not (Test-Path -LiteralPath $runtime -PathType Leaf)) {

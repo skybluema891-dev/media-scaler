@@ -11,6 +11,43 @@ import 'package:media_scaler/screens/preview_dialog.dart';
 import 'package:media_scaler/services/app_settings.dart';
 
 void main() {
+  testWidgets('waiting for the first AI frame shows elapsed time without 0%', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    const icon =
+        'macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_16.png';
+    final item = MediaItem(icon, MediaKind.video)
+      ..state = JobState.processing
+      ..elapsed = const Duration(seconds: 7);
+    final settings = await AppSettings.load();
+    Widget app() => MaterialApp(
+      home: HomeScreen(
+        settings: settings,
+        initialItems: [item],
+        checkToolsOnStart: false,
+      ),
+    );
+    await tester.pumpWidget(app());
+    expect(find.textContaining('経過 00:07'), findsOneWidget);
+    expect(find.textContaining('0%'), findsNothing);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      isNull,
+    );
+    item.progress = .5;
+    await tester.pumpWidget(app());
+    expect(find.textContaining('50%'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      .5,
+    );
+  });
+
   test('new profiles use dark, saved theme choices survive loading', () async {
     SharedPreferences.setMockInitialValues({});
     expect((await AppSettings.load()).themeMode, ThemeMode.dark);

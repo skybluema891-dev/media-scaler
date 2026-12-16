@@ -16,6 +16,9 @@ void main() {
       progress.remaining(const Duration(seconds: 4)),
       const Duration(seconds: 6),
     );
+    progress.resetEstimate(const Duration(seconds: 4));
+    expect(progress.value, .4);
+    expect(progress.remaining(const Duration(seconds: 5)), isNull);
     progress.retry(const Duration(seconds: 4));
     expect(progress.value, 0);
     expect(progress.remaining(const Duration(seconds: 5)), isNull);

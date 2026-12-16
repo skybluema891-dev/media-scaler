@@ -4,7 +4,7 @@
 
 ## Gitと3フォルダ
 
-リポジトリは `https://github.com/skybluema891-dev/media-scaler.git` の `main`。受け渡し時に指定されたSHAを `git rev-parse HEAD` で照合する。
+リポジトリは `https://github.com/skybluema891-dev/media-scaler.git`。既定ブランチは `main`。Windows 2での作業開始時は [開発引き継ぎ](開発引き継ぎ.md) と最新のGitHubを照合し、対象ブランチとSHAを決める。受け渡し時は `git rev-parse HEAD` でSHAを照合し、終了時は [AGENTS.md](../AGENTS.md) に沿って共通の記録を更新する。
 
 ```text
 Media Scaler/
@@ -27,7 +27,8 @@ Media Scaler/
 $appRoot = '<この端末の Media Scaler 管理フォルダの絶対パス>'
 $devRoot = Join-Path $appRoot '開発環境-(ソースコード・テスト・検証ログ )'
 New-Item -ItemType Directory -Path $appRoot -Force | Out-Null
-git clone --branch main https://github.com/skybluema891-dev/media-scaler.git $devRoot
+$branch = '<開発引き継ぎで確認した作業ブランチ>'
+git clone --branch $branch https://github.com/skybluema891-dev/media-scaler.git $devRoot
 if ($LASTEXITCODE) { throw 'clone failed' }
 Set-Location -LiteralPath $devRoot
 git rev-parse HEAD

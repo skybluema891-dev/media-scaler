@@ -8,8 +8,13 @@ $ErrorActionPreference = 'Stop'
 # MSBuild worker processes must exit before the verification run is sealed.
 $env:MSBUILDDISABLENODEREUSE = '1'
 $project = Split-Path $PSScriptRoot -Parent
+$versionLine = (Select-String '^version:' (Join-Path $project 'pubspec.yaml')).Line
+if ($versionLine -notmatch '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$') {
+    throw 'pubspec.yaml must declare MAJOR.MINOR.PATCH+BUILD'
+}
+$buildNumber = $Matches[2]
 if (-not $Version) {
-    $Version = ((Select-String '^version:' (Join-Path $project 'pubspec.yaml')).Line -replace '^version:\s*', '').Split('+')[0].Trim()
+    $Version = $Matches[1]
 }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be MAJOR.MINOR.PATCH' }
 if (-not $OutputRoot) { $OutputRoot = $project }
@@ -113,7 +118,7 @@ try {
         if (-not $repository -and $env:COMMON_APP_DEV -eq $project) {
             $repository = 'skybluema891-dev/media-scaler'
         }
-        & $flutter build windows --release --no-pub --build-name=$Version "--dart-define=UPDATE_REPOSITORY=$repository" --dart-define=UPDATE_TARGET=windows-x64 -v *> (Join-Path $project 'build\windows-release.log')
+        & $flutter build windows --release --no-pub --build-name=$Version --build-number=$buildNumber "--dart-define=UPDATE_REPOSITORY=$repository" --dart-define=UPDATE_TARGET=windows-x64 -v *> (Join-Path $project 'build\windows-release.log')
         if ($LASTEXITCODE) { throw 'Windows build failed' }
         New-Item -ItemType Directory -Force $output | Out-Null
         Copy-Item '.\build\windows\x64\runner\Release\*' $output -Recurse -Force

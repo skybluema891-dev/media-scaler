@@ -80,6 +80,13 @@ class Engine:
                 raise ValueError("AIモデルがありません。アプリを再インストールしてください。")
         self.binary = model_path.parent / ("realesrgan-ncnn-vulkan.exe" if os.name == "nt"
                                           else "realesrgan-ncnn-vulkan")
+        # The macOS Vulkan CLI can crash building long UTF-8 model filenames.
+        # Keep input/output absolute and resolve only the model under its parent.
+        self.gpu_cwd = model_path.parent.absolute() if sys.platform == "darwin" else None
+        self.gpu_models = model_path.name if self.gpu_cwd else native_tool_path(args.models)
+        if self.gpu_cwd:
+            self.binary = self.binary.absolute()
+            self.temp = self.temp.absolute()
         self.device_reported = False
         if os.name == "nt" and self.gpu:
             # The bundled Vulkan CLI joins paths with '/', including batch files.
@@ -94,6 +101,7 @@ class Engine:
 
     def cpu(self, image):
         if self.net is None:
+            emit(stage="AIモデルを読み込み中（CPU）")
             self.net = ncnn.Net()
             self.net.opt.use_vulkan_compute = False
             self.net.opt.num_threads = max(1, min(os.cpu_count() or 2, 8))
@@ -104,6 +112,7 @@ class Engine:
             # ncnn Python load_model uses UTF-8 paths on supported wheels.
             if self.net.load_model(str(Path(self.args.models) / (self.stem + ".bin"))) != 0:
                 raise ValueError("AIモデルの重みを読み込めません。")
+            emit(stage="AI処理中（CPU）")
         arr = np.asarray(image.convert("RGB"))
         h, w, _ = arr.shape
         scale, tile, pad = self.native_scale, 64, 16
@@ -141,12 +150,13 @@ class Engine:
             rgb.save(src, compress_level=1)
             dst.unlink(missing_ok=True)
             cmd = [str(self.binary), "-i", native_tool_path(src), "-o", native_tool_path(dst),
-                   "-m", native_tool_path(self.args.models), "-n", self.model,
+                   "-m", self.gpu_models, "-n", self.model,
                    "-s", str(self.native_scale), "-t", "128", "-j", "1:1:1"]
             if self.args.quality == "high" and self.args.kind == "image":
                 cmd.append("-x")
             try:
-                result = subprocess.run(cmd, capture_output=True, timeout=300, creationflags=FLAGS)
+                result = subprocess.run(cmd, capture_output=True, timeout=300, cwd=self.gpu_cwd,
+                                        creationflags=FLAGS)
                 if result.returncode or not dst.exists():
                     raise RuntimeError(result.stderr.decode("utf-8", errors="replace")[-1500:])
                 with Image.open(dst) as im:
@@ -154,7 +164,7 @@ class Engine:
                 if not self.device_reported:
                     emit(device="GPU（Vulkan / Metal）", stage="AI処理中")
                     self.device_reported = True
-            except (RuntimeError, subprocess.TimeoutExpired) as error:
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 print(str(error), file=sys.stderr)
                 self.gpu = False
                 self.device_reported = True
@@ -175,6 +185,7 @@ class Engine:
     def enhance_batch(self, images):
         """Enhance a video batch with one GPU startup instead of one per frame."""
         if not self.gpu or not self.binary.exists():
+            self.gpu = False
             yield from (self.enhance(image) for image in images)
             return
         batch = self.temp / "gpu_batch"
@@ -186,28 +197,70 @@ class Engine:
         for index, image in enumerate(images):
             image.save(inputs / f"{index:05d}.png", compress_level=1)
         cmd = [str(self.binary), "-i", native_tool_path(inputs), "-o", native_tool_path(outputs),
-               "-m", native_tool_path(self.args.models), "-n", self.model,
+               "-m", self.gpu_models, "-n", self.model,
                "-s", str(self.native_scale), "-t", "128", "-j", "2:2:2", "-f", "png"]
         # TTA (-x) multiplies video processing time dramatically. High quality
         # video still uses the selected x4 model; TTA is reserved for images.
-        if not self.device_reported:
-            emit(device="GPU（Vulkan / Metal）", stage="AI動画をGPUでまとめて処理中")
-            self.device_reported = True
+        emit(device="GPU（Vulkan / Metal）", stage="AI動画をGPUで処理中")
+        self.device_reported = True
+        completed = 0
         try:
-            result = subprocess.run(cmd, capture_output=True, timeout=1800, creationflags=FLAGS)
-            expected = [outputs / f"{index:05d}.png" for index in range(len(images))]
-            if result.returncode or not all(path.exists() for path in expected):
-                raise RuntimeError(result.stderr.decode("utf-8", errors="replace")[-2000:])
-        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            for result in gpu_frames(cmd, outputs, images, self.native_scale, cwd=self.gpu_cwd):
+                completed += 1
+                yield result
+        except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError, SyntaxError) as error:
             print(str(error), file=sys.stderr, flush=True)
             self.gpu = False
             emit(device="CPU", stage="GPU処理に失敗したためCPUへ切り替え")
-            yield from (self.enhance(image) for image in images)
-            return
-        for path in expected:
-            with Image.open(path) as image:
-                yield image.convert("RGB")
-            path.unlink()
+            # Frames already fed to the encoder cannot be replayed.
+            yield from (self.enhance(image) for image in images[completed:])
+
+
+def gpu_frames(cmd, outputs, images, scale, timeout=1800, cwd=None):
+    """Pipeline decoded, ordered PNGs into the encoder while Vulkan is running."""
+    deadline = time.monotonic() + timeout
+    # File-backed stderr and discarded stdout cannot block a noisy child.
+    with (outputs.parent / "gpu.log").open("w+b") as log:
+        process = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=log, cwd=cwd,
+                                   creationflags=FLAGS)
+        try:
+            for index, source in enumerate(images):
+                path = outputs / f"{index:05d}.png"
+                while True:
+                    code = process.poll()
+                    if code:
+                        log.seek(max(0, log.seek(0, 2) - 2000))
+                        raise RuntimeError(f"GPU exit {code}: " + log.read().decode(errors="replace"))
+                    # Never publish the last frame before a successful exit.
+                    if code == 0 or (index + 1 < len(images) and path.is_file()):
+                        try:
+                            with path.open("rb") as stream:
+                                if stream.seek(0, 2) < 12:
+                                    raise ValueError("incomplete GPU header")
+                                stream.seek(-12, 2)
+                                if stream.read() != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
+                                    raise ValueError("incomplete GPU frame")
+                                stream.seek(0)
+                                with Image.open(stream) as frame:
+                                    if frame.size != (source.width * scale, source.height * scale):
+                                        raise ValueError("invalid GPU dimensions")
+                                    rgb = frame.convert("RGB")
+                            break
+                        except (OSError, ValueError):
+                            if code == 0:
+                                raise
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(cmd, timeout)
+                    try:
+                        process.wait(timeout=min(.1, remaining))
+                    except subprocess.TimeoutExpired:
+                        pass
+                yield rgb
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
 
 
 def image_job(args, engine):
@@ -241,7 +294,8 @@ def video_job(args, engine, temp):
     if fps <= 0 or fps > 240:
         raise ValueError("この動画のフレームレートには対応していません。")
     output_fps = fps if args.max_fps == 0 else min(fps, Fraction(args.max_fps, 1))
-    duration = float(data.get("format", {}).get("duration", 0))
+    duration = float(stream.get("duration") or data.get("format", {}).get("duration") or 0)
+    total = round(duration * output_fps) if math.isfinite(duration) and duration > 0 else 0
     iw, ih = (h, w) if abs(rotation) % 180 == 90 else (w, h)
     ow, oh = dimensions(iw, ih, args, video=True)
     crf = {"compact": 28, "standard": 23, "high": 19, "maximum": 16}[args.video_quality]
@@ -249,6 +303,7 @@ def video_job(args, engine, temp):
     # File-backed stderr avoids deadlock on lengthy diagnostics.
     with open(Path(temp) / "decode.log", "w+b") as dec_log, open(Path(temp) / "encode.log", "w+b") as enc_log:
         try:
+            emit(stage="動画を読み込み中")
             decoder = subprocess.Popen([args.ffmpeg, "-v", "error", "-noautorotate",
                 "-i", args.input, "-map", "0:v:0", "-vf", "fps=" + str(output_fps),
                 "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
@@ -275,8 +330,10 @@ def video_job(args, engine, temp):
                     count += 1
                     now = time.monotonic()
                     if now - last_report >= .25:
-                        progress = min(.94, .94 * count / max(1, duration * float(output_fps)))
-                        emit(progress=progress, frames=count)
+                        # Only count frames actually written, never directory entries.
+                        device = "GPU" if engine.gpu else "CPU"
+                        emit(stage=f"AI動画（{device}）{count}フレーム処理済み", frames=count,
+                             progress=min(.99, count / total) if total else None)
                         last_report = now
                 frames.clear()
             while True:
@@ -292,7 +349,7 @@ def video_job(args, engine, temp):
                 if len(frames) >= (gpu_batch_size if engine.gpu else 1):
                     write_batch()
             write_batch()
-            emit(progress=.96, stage="動画と音声を仕上げ中")
+            emit(stage="動画と音声を仕上げ中", frames=count)
             encoder.stdin.close()
             encoder.stdin = None
             if decoder.wait() != 0 or encoder.wait() != 0 or count == 0:
